@@ -1,0 +1,194 @@
+import { Injectable } from '@angular/core';
+import { Word } from '../models';
+
+@Injectable({ providedIn: 'root' })
+export class SheetsService {
+
+  // ── Public API ──────────────────────────────────────────────
+
+  async fetchCsv(url: string): Promise<string[][]> {
+    const res = await fetch(url);
+    if (!res.ok) throw new Error(`Sheets fetch failed: ${res.status} ${res.statusText}`);
+    return this.parseCsv(await res.text());
+  }
+
+  async fetchWords(url: string): Promise<Partial<Word>[]> {
+    const rows = await this.fetchCsv(url);
+    if (rows.length < 2) return [];
+    const headers = rows[0].map(h => h.trim().toLowerCase());
+    return rows.slice(1)
+      .filter(row => row.some(c => c.trim()))
+      .map(row => {
+        const r: Record<string, string> = {};
+        headers.forEach((h, i) => { r[h] = (row[i] ?? '').trim(); });
+        return this.mapWordRow(r);
+      })
+      .filter(w => !!w.word_ghomala);
+  }
+
+  async fetchLessons(url: string): Promise<Record<string, string>[]> {
+    const rows = await this.fetchCsv(url);
+    if (rows.length < 2) return [];
+    const headers = rows[0].map(h => h.trim().toLowerCase());
+    return rows.slice(1)
+      .filter(row => row.some(c => c.trim()))
+      .map(row => {
+        const r: Record<string, string> = {};
+        headers.forEach((h, i) => { r[h] = (row[i] ?? '').trim(); });
+        return r;
+      });
+  }
+
+  // ── Row mapping ─────────────────────────────────────────────
+
+  mapWordRow(r: Record<string, string> | any): Partial<Word> {
+    const str        = (v: any): string | undefined =>
+      (v != null && String(v).trim()) ? String(v).trim() : undefined;
+    const splitComma = (v: any): string[] => this.splitByComma(v);
+    const splitEx    = (v: any): string[] => this.splitExamples(v ? String(v) : '');
+
+    const g = (keys: string[]): string | undefined =>
+      keys.map(k => r[k?.toLowerCase?.() ?? k]).find(v => v !== undefined && v !== '');
+
+    return {
+      id_ghom:              str(g(['id_ghom', 'id'])),
+      word_ghomala:         str(g(['word_ghomala'])) ?? '',
+      plural_ghomala:       str(g(['plural_ghomala'])),
+      tone_pattern_ghomala: str(g(['tone_pattern_ghomala'])),
+      variants_ghomala:     str(g(['variants_ghomala'])),
+      author:               str(g(['autor', 'author'])),
+      validated_bool:       Boolean(Number(g(['validated', 'validated_bool']) ?? 0)),
+      image_url:            str(g(['image_url'])),
+      audio_ghomala:        str(g(['audio_ghomala_url', 'audio_ghomala'])),
+
+      others_form_ghomala: splitComma(g(['others_form_ghomala'])),
+      synonyms:            splitComma(g(['synonyms'])),
+      antonyms:            splitComma(g(['antonyms'])),
+      words_french:        splitComma(g(['words_french'])),
+      words_english:       splitComma(g(['words_english'])),
+
+      // Smart sentence-aware splitting for examples
+      examples_ghomala: splitEx(g(['examples_ghomala'])),
+      examples_french:  splitEx(g(['examples_french'])),
+      examples_english: splitEx(g(['examples_english'])),
+
+      class_gram: splitComma(g(['class_gram', 'class', 'grammatical_class_ghomala'])),
+    };
+  }
+
+  // ── Smart example splitter ───────────────────────────────────
+
+  /**
+   * Split a string of examples into individual sentences.
+   * Priority: pipe '|' separator → then sentence-ending punctuation . ? !
+   */
+  splitExamples(data: string): string[] {
+    if (!data || typeof data !== 'string') return [];
+
+    const clean = (s: string) => this.basicClean(s);
+    let isSplit = false;
+    const sentences: string[] = [];
+
+    // 1. Pipe separator — explicit, highest priority
+    if (data.includes('|')) {
+      sentences.push(...data.split('|').map(clean).filter(s => s !== ''));
+      isSplit = true;
+    }
+
+    // 2. Period splitting (fallback)
+    if (data.includes('.') && !isSplit) {
+      sentences.push(
+        ...data.split('.').map(clean).filter(s => s !== '')
+          .map(s => s.endsWith('.') ? s : s + '.')
+      );
+    }
+
+    // 3. Question mark — either top-level or inside existing sentences
+    if (data.includes('?') && !isSplit) {
+      if (sentences.length === 0) {
+        sentences.push(
+          ...data.split('?').map(s => s.trim()).filter(s => s !== '')
+            .map(s => s.endsWith('?') ? s : s + '?')
+        );
+      } else {
+        const further: string[] = [];
+        sentences.forEach(s => {
+          if (s.includes('?')) {
+            further.push(
+              ...s.split('?').map(s => s.trim()).filter(s => s !== '')
+                .map(s => (s.endsWith('?') || s.endsWith('.')) ? s : s + '?')
+            );
+          } else { further.push(s); }
+        });
+        sentences.length = 0;
+        sentences.push(...further);
+      }
+    }
+
+    // 4. Exclamation mark — same pattern
+    if (data.includes('!') && !isSplit) {
+      if (sentences.length === 0) {
+        sentences.push(
+          ...data.split('!').map(clean).filter(s => s !== '')
+            .map(s => s.endsWith('!') ? s : s + '!')
+        );
+      } else {
+        const further: string[] = [];
+        sentences.forEach(s => {
+          if (s.includes('!')) {
+            further.push(
+              ...s.split('!').map(s => s.trim()).filter(s => s !== '')
+                .map(s => (s.endsWith('!') || s.endsWith('?') || s.endsWith('.')) ? s : s + '!')
+            );
+          } else { further.push(s); }
+        });
+        sentences.length = 0;
+        sentences.push(...further);
+      }
+    }
+
+    return sentences.length > 0 ? sentences : [data.toString()];
+  }
+
+  // ── Helpers ─────────────────────────────────────────────────
+
+  private basicClean(s: string): string {
+    return s.trim().replace(/\s+/g, ' ');
+  }
+
+  private splitByComma(val: any): string[] {
+    if (Array.isArray(val)) return (val as any[]).map(String).filter(Boolean);
+    if (!val || !String(val).trim()) return [];
+    return String(val).split(/\s*,\s*/).map(s => s.trim()).filter(Boolean);
+  }
+
+  // ── CSV parser ───────────────────────────────────────────────
+
+  private parseCsv(text: string): string[][] {
+    const rows: string[][] = [];
+    let row: string[] = [];
+    let cell = '';
+    let inQuotes = false;
+
+    for (let i = 0; i < text.length; i++) {
+      const ch   = text[i];
+      const next = text[i + 1];
+      if (inQuotes) {
+        if (ch === '"' && next === '"') { cell += '"'; i++; }
+        else if (ch === '"')            { inQuotes = false; }
+        else                            { cell += ch; }
+      } else {
+        if      (ch === '"')               { inQuotes = true; }
+        else if (ch === ',')               { row.push(cell); cell = ''; }
+        else if (ch === '\r' || ch === '\n') {
+          if (ch === '\r' && next === '\n') i++;
+          row.push(cell); cell = '';
+          if (row.length > 0) rows.push(row);
+          row = [];
+        } else { cell += ch; }
+      }
+    }
+    if (cell || row.length) { row.push(cell); if (row.length) rows.push(row); }
+    return rows;
+  }
+}
