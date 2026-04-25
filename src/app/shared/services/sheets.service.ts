@@ -90,6 +90,10 @@ export class SheetsService {
     const sentences: string[] = [];
 
     // 1. Pipe separator — explicit, highest priority
+     if (data.includes('#')) {
+      sentences.push(...data.split('#').map(clean).filter(s => s !== ''));
+      isSplit = true;
+    }
     if (data.includes('|')) {
       sentences.push(...data.split('|').map(clean).filter(s => s !== ''));
       isSplit = true;

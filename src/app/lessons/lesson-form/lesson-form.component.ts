@@ -13,6 +13,7 @@ import { Chapter, LessonItem, LessonPart, ChapterLevel } from '../../shared/mode
 function blankPart(idx: number): LessonPart {
   return {
     id: 'p' + (idx + 1),
+    label_gh: '', label_fr: '', label_en: '',
     content_gh: '', content_fr: '', content_en: '',
     question_gh: '', question_fr: '', question_en: '',
     answers_gh: ['', '', ''],
@@ -197,7 +198,7 @@ const DRAFT_KEY = 'ghomala_chapter_draft';
           <div class="form-group">
             <label>Ghomala' label</label>
             <input [(ngModel)]="chapter.label_gh"
-                   placeholder="Chàp 1 — Alfàbɛ̀t"
+                   placeholder="Chàp 1 — Mnyə́ ŋwa'nyə"
                    style="font-family:var(--font-display)">
           </div>
           <div class="form-group">
@@ -237,15 +238,15 @@ const DRAFT_KEY = 'ghomala_chapter_draft';
               <label>Ghomala' label</label>
               <input [(ngModel)]="lesson.label_gh"
                      style="font-family:var(--font-display)"
-                     placeholder="Wòm (Voyelles)">
+                     placeholder="Mnyə́ gighi">
             </div>
             <div class="form-group">
               <label>French label</label>
-              <input [(ngModel)]="lesson.label_fr" placeholder="Les voyelles">
+              <input [(ngModel)]="lesson.label_fr" placeholder="Mnyə́ gighi (Les voyelles)">
             </div>
             <div class="form-group">
               <label>English label</label>
-              <input [(ngModel)]="lesson.label_en" placeholder="Vowels">
+              <input [(ngModel)]="lesson.label_en" placeholder="Mnyə́ gighi (Vowels)">
             </div>
           </div>
 
@@ -269,6 +270,32 @@ const DRAFT_KEY = 'ghomala_chapter_draft';
                         (click)="removePart(lesson, pi)"
                         [disabled]="lesson.parts.length === 1">✕</button>
               </div>
+
+              <!-- Labels -->
+              <div class="part-grid" style="margin-bottom:0.875rem">
+                <div class="part-col">
+                  <div class="lang-label">Ghomala'</div>
+                  <input [(ngModel)]="part.label_gh"
+                         class="auto"
+                         style="font-family:var(--font-display);font-size:0.85rem"
+                         placeholder="Mnyə́ gighi simple">
+                </div>
+                <div class="part-col">
+                  <div class="lang-label">Français</div>
+                  <input [(ngModel)]="part.label_fr"
+                         class="auto"
+                         style="font-size:0.85rem"
+                         placeholder="Mnyə́ gighi (Voyelles simples)">
+                </div>
+                <div class="part-col">
+                  <div class="lang-label">English</div>
+                  <input [(ngModel)]="part.label_en"
+                         class="auto"
+                         style="font-size:0.85rem"
+                         placeholder="Mnyə́ gighi (Simple vowels)">
+                </div>
+              </div>
+
 
               <!-- Content -->
               <div class="lang-label">Content</div>
@@ -359,7 +386,7 @@ export class LessonFormComponent implements OnInit, OnDestroy {
   draftSavedAt = signal('');
 
   readonly langs = [
-    { key: 'gh', label: "Ghomala'", qPlaceholder: '…sǐ gə̀?', correct: 'Correct', wrong: 'Wrong' },
+    { key: 'gh', label: "Ghomala'", qPlaceholder: 'Pù…?', correct: 'Pa\' Pəpuŋ', wrong: 'Pa\' Pɔ\'' },
     { key: 'fr', label: 'Français', qPlaceholder: 'Comment…?', correct: 'Bonne réponse', wrong: 'Mauvaise' },
     { key: 'en', label: 'English',  qPlaceholder: 'How…?',     correct: 'Correct answer', wrong: 'Wrong answer' },
   ];
@@ -532,7 +559,9 @@ export class LessonFormComponent implements OnInit, OnDestroy {
     }
     this.saving.set(true);
     try {
+      console.log('Saving chapter', this.chapter);
       await this.chapterSvc.saveChapter(this.chapter);
+      console.log('Chapter saved successfully');
       this.clearDraft();
       this.toast.success(
         `"${this.chapter.label_fr || this.chapter.label_gh}" saved`

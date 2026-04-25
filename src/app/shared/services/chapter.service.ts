@@ -27,13 +27,16 @@ export class ChapterService {
   }
 
   async saveChapter(chapter: Chapter): Promise<Chapter> {
+    console.log('Saving chapter to database', chapter);
     const row = this.sanitise(chapter);
+    console.log('Sanitised chapter data', row);
     const { data, error } = await this.supa.client
       .from('chapters')
       .upsert(row, { onConflict: 'id' })
       .select()
       .single();
     if (error) throw error;
+    console.log('Chapter saved successfully', data);
     return this.hydrate(data);
   }
 

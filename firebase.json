@@ -1,7 +1,6 @@
 {
   "hosting": {
-    "site": "lanye-ghomala",
-    "public": "dist",
+    "public": "dist/ghomala-dictionary/browser",
     "ignore": [
       "firebase.json",
       "**/.*",
