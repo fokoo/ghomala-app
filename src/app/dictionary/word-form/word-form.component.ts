@@ -7,6 +7,7 @@ import { AuthService } from '../../shared/services/auth.service';
 import { ToastService } from '../../shared/services/toast.service';
 import { TagInputComponent } from '../../shared/components/tag-input.component';
 import { GhomalaKeyboardComponent } from '../../shared/components/ghomala-keyboard.component';
+import { SheetsService } from '../../shared/services/sheets.service';
 import { AudioRecorderComponent } from '../../shared/components/audio-recorder.component';
 import { Word } from '../../shared/models';
 
@@ -28,16 +29,9 @@ class GhomalaBijective {
   }
 
   normalize(text: string): string {
-    return text
-      // Canonicalize apostrophe/glottal variants
-      .replace(/['\u2019\u02BC\u02B9\u0060]/g, "'")
-      // U+01DD (ǝ latin small letter turned e) → U+0259 (ə schwa)
-      // This makes ǝ̌ ǝ́ ǝ̀ ǝ̂ encode the same as ə̌ ə́ ə̀ ə̂
-      .replace(/\u01DD/g, '\u0259')
-      // NFC normalization: compose precomposed forms where possible
-      // e.g. a + combining grave → à (U+00E0)
-      .normalize('NFC')
-      // Strip characters not in the alphabet
+    // Shared normalisation + lowercase for bijective ID encoding
+    const svc = new SheetsService();
+    return svc.normalizeForId(text)
       .replace(/[@;:.+#*~<>/\\[\]{}|]/g, '')
       .replace(/\s+/g, ' ')
       .trim();

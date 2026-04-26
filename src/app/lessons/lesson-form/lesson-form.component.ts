@@ -6,6 +6,7 @@ import { ChapterService } from '../../shared/services/chapter.service';
 import { AuthService } from '../../shared/services/auth.service';
 import { ToastService } from '../../shared/services/toast.service';
 import { AutoResizeDirective } from '../../shared/directives/auto-resize.directive';
+import { SupabaseService } from '../../shared/services/supabase.service';
 import { Chapter, LessonItem, LessonPart, ChapterLevel } from '../../shared/models';
 
 // ── Helpers ──────────────────────────────────────────────────
@@ -127,7 +128,8 @@ const DRAFT_KEY = 'ghomala_chapter_draft';
         @if (hasDraft()) {
           <button class="btn btn-ghost btn-sm" style="color:var(--warning)"
                   (click)="restoreDraft()">
-            ⟳ Restore draft ({{ draftSavedAt() }})
+            ⟳ Restore draft for <code style="font-size:0.75rem">{{ chapter.id }}</code>
+            ({{ draftSavedAt() }})
           </button>
           <button class="btn btn-ghost btn-sm" style="color:var(--text-muted);padding:0 6px"
                   (click)="clearDraft()" title="Discard draft">✕</button>
@@ -233,7 +235,7 @@ const DRAFT_KEY = 'ghomala_chapter_draft';
                     [disabled]="chapter.lessons.length === 1">✕</button>
           </div>
 
-          <div class="form-grid" style="margin-bottom:1rem">
+          <div class="form-grid" style="margin-bottom:0.75rem">
             <div class="form-group">
               <label>Ghomala' label</label>
               <input [(ngModel)]="lesson.label_gh"
@@ -248,6 +250,25 @@ const DRAFT_KEY = 'ghomala_chapter_draft';
               <label>English label</label>
               <input [(ngModel)]="lesson.label_en" placeholder="Mnyə́ gighi (Vowels)">
             </div>
+          </div>
+
+          <!-- Lesson audio -->
+          <div style="display:flex;align-items:center;gap:0.75rem;margin-bottom:1rem;
+                      flex-wrap:wrap">
+            <span class="text-xs text-muted">Lesson audio:</span>
+            @if (lesson.audio) {
+              <audio [src]="lesson.audio" controls
+                     style="height:28px;flex:1;min-width:160px"></audio>
+              <button class="btn btn-ghost btn-sm" style="color:var(--danger);padding:0 6px"
+                      type="button" (click)="removeAudio(lesson)">✕</button>
+            }
+            <input type="file" accept="audio/*" style="display:none"
+                   #lessonAudio (change)="onLessonAudio($event, lesson)">
+            <button class="btn btn-secondary btn-sm" type="button"
+                    (click)="lessonAudio.click()" [disabled]="uploading()">
+              @if (uploading()) { <span class="loading-spinner"></span> }
+              {{ lesson.audio ? '⟳' : '♫' }} {{ lesson.audio ? 'Replace' : 'Upload audio' }}
+            </button>
           </div>
 
           <!-- Parts -->
@@ -271,31 +292,44 @@ const DRAFT_KEY = 'ghomala_chapter_draft';
                         [disabled]="lesson.parts.length === 1">✕</button>
               </div>
 
-              <!-- Labels -->
-              <div class="part-grid" style="margin-bottom:0.875rem">
+              <!-- Part labels -->
+              <div class="part-grid" style="margin-bottom:0.75rem">
                 <div class="part-col">
-                  <div class="lang-label">Ghomala'</div>
+                  <div class="lang-label">Title (Ghomala')</div>
                   <input [(ngModel)]="part.label_gh"
-                         class="auto"
-                         style="font-family:var(--font-display);font-size:0.85rem"
-                         placeholder="Mnyə́ gighi simple">
+                         style="font-family:var(--font-display);font-size:0.82rem"
+                         placeholder="optional title…">
                 </div>
                 <div class="part-col">
-                  <div class="lang-label">Français</div>
+                  <div class="lang-label">Title (Français)</div>
                   <input [(ngModel)]="part.label_fr"
-                         class="auto"
-                         style="font-size:0.85rem"
-                         placeholder="Mnyə́ gighi (Voyelles simples)">
+                         style="font-size:0.82rem" placeholder="titre optionnel…">
                 </div>
                 <div class="part-col">
-                  <div class="lang-label">English</div>
+                  <div class="lang-label">Title (English)</div>
                   <input [(ngModel)]="part.label_en"
-                         class="auto"
-                         style="font-size:0.85rem"
-                         placeholder="Mnyə́ gighi (Simple vowels)">
+                         style="font-size:0.82rem" placeholder="optional title…">
                 </div>
               </div>
 
+              <!-- Part audio -->
+              <div style="display:flex;align-items:center;gap:0.625rem;
+                          margin-bottom:0.75rem;flex-wrap:wrap">
+                <span class="text-xs text-muted">Part audio:</span>
+                @if (part.audio) {
+                  <audio [src]="part.audio" controls
+                         style="height:24px;flex:1;min-width:140px"></audio>
+                  <button class="btn btn-ghost btn-sm"
+                          style="color:var(--danger);padding:0 5px"
+                          type="button" (click)="removeAudio(part)">✕</button>
+                }
+                <input type="file" accept="audio/*" style="display:none"
+                       #partAudio (change)="onPartAudio($event, part)">
+                <button class="btn btn-ghost btn-sm" type="button"
+                        (click)="partAudio.click()" [disabled]="uploading()">
+                  {{ part.audio ? '⟳' : '♫' }} {{ part.audio ? 'Replace' : 'Add audio' }}
+                </button>
+              </div>
 
               <!-- Content -->
               <div class="lang-label">Content</div>
@@ -393,8 +427,11 @@ export class LessonFormComponent implements OnInit, OnDestroy {
 
   private autoSaveTimer: any = null;
 
+  uploading = signal(false);
+
   constructor(
     private chapterSvc: ChapterService,
+    private supa:       SupabaseService,
     public  auth:       AuthService,
     private toast:      ToastService,
     private router:     Router,
@@ -546,6 +583,44 @@ export class LessonFormComponent implements OnInit, OnDestroy {
       }
     };
     reader.readAsText(file);
+  }
+
+  // ── Audio upload ──────────────────────────────────────────────
+
+  removeAudio(target: { audio?: string }) {
+    target.audio = undefined;
+  }
+
+  async onLessonAudio(e: Event, lesson: LessonItem) {
+    const file = (e.target as HTMLInputElement).files?.[0];
+    if (!file) return;
+    (e.target as HTMLInputElement).value = '';
+    lesson.audio = await this.uploadAudio(file, `lesson-${lesson.id}`);
+  }
+
+  async onPartAudio(e: Event, part: LessonPart) {
+    const file = (e.target as HTMLInputElement).files?.[0];
+    if (!file) return;
+    (e.target as HTMLInputElement).value = '';
+    part.audio = await this.uploadAudio(file, `part-${part.id}`);
+  }
+
+  private async uploadAudio(file: File, name: string): Promise<string | undefined> {
+    this.uploading.set(true);
+    try {
+      const ext  = file.name.split('.').pop() ?? 'webm';
+      const path = `lesson-audio/${name}.${ext}`;
+      const { error } = await this.supa.storage
+        .from('word-media')
+        .upload(path, file, { upsert: true, contentType: file.type });
+      if (error) throw error;
+      return this.supa.storage.from('word-media').getPublicUrl(path).data.publicUrl;
+    } catch (e: any) {
+      this.toast.error('Audio upload failed: ' + e.message);
+      return undefined;
+    } finally {
+      this.uploading.set(false);
+    }
   }
 
   // ── Save to Supabase ─────────────────────────────────────────

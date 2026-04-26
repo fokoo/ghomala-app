@@ -76,11 +76,16 @@ export class SheetsService {
     };
   }
 
+  // ── Separator config — change these to adjust splitting behaviour ──
+  /** Primary separators checked in order. First match wins. */
+  static readonly EXAMPLE_SEPARATORS = ['#', '|', ';'] as const;
+
   // ── Smart example splitter ───────────────────────────────────
 
   /**
    * Split a string of examples into individual sentences.
-   * Priority: pipe '|' separator → then sentence-ending punctuation . ? !
+   * Priority: # (hash) → | (pipe) → ; (semicolon) → sentence-ending punctuation . ? !
+   * Edit SheetsService.EXAMPLE_SEPARATORS to change the order.
    */
   splitExamples(data: string): string[] {
     if (!data || typeof data !== 'string') return [];
@@ -89,14 +94,13 @@ export class SheetsService {
     let isSplit = false;
     const sentences: string[] = [];
 
-    // 1. Pipe separator — explicit, highest priority
-     if (data.includes('#')) {
-      sentences.push(...data.split('#').map(clean).filter(s => s !== ''));
-      isSplit = true;
-    }
-    if (data.includes('|')) {
-      sentences.push(...data.split('|').map(clean).filter(s => s !== ''));
-      isSplit = true;
+    // 1. Explicit separators — checked in EXAMPLE_SEPARATORS order, first match wins
+    for (const sep of SheetsService.EXAMPLE_SEPARATORS) {
+      if (data.includes(sep)) {
+        sentences.push(...data.split(sep).map(clean).filter(s => s !== ''));
+        isSplit = true;
+        break;
+      }
     }
 
     // 2. Period splitting (fallback)
@@ -195,4 +199,39 @@ export class SheetsService {
     if (cell || row.length) { row.push(cell); if (row.length) rows.push(row); }
     return rows;
   }
+
+  // ── Ghomala normalisation ────────────────────────────────────
+
+  /**
+   * Normalise a Ghomala' string for display/storage.
+   * Unifies Unicode lookalikes to canonical Ghomala' characters.
+   */
+  normalizeGhomala(text: string | undefined): string {
+    if (!text) return '';
+    const temp = text.trim().split(/[.,!?]/).map(s => s.trim()).filter(s => s !== '');
+    const t = temp.length === 1 ? temp[0] : text;
+    return t
+      // Apostrophes / glottal stops → standard apostrophe (U+0027)
+      .replace(/[\u2019\u02BC\u02B9\u0060\u00B4\u2032\uA78C]/g, "'")
+      // ʉ lookalikes (U+1D7E, U+1D99) → ʉ (U+0289)
+      .replace(/[\u1D7E\u1D99]/g, '\u0289')
+      // ŋ lookalike η (U+03B7) → ŋ (U+014B)
+      .normalize('NFC')
+      // NFC compose combining marks into single characters, so that e.g. "a +  ̋" becomes "a̋" (U+00E4) and is not affected by the next step
+      .replace(/\u03B7/g, '\u014B')
+      // ǝ (U+01DD, latin turned e) → ə (U+0259, schwa)
+      .replace(/\u01DD/g, '\u0259')
+      // ɔ lookalike ↄ (U+2184) → ɔ (U+0254)
+      .replace(/\u2184/g, '\u0254')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
+  /**
+   * Normalise a Ghomala' string for use as an ID (apply normalizeGhomala then lowercase).
+   */
+  normalizeForId(text: string | undefined): string {
+    return this.normalizeGhomala(text).toLowerCase();
+  }
+
 }

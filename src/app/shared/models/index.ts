@@ -27,9 +27,10 @@ export interface Word {
 // ── Lesson (matches ghomala-hybrid structure) ─────────────────
 export interface LessonPart {
   id: string;
-  label_gh: string;
-  label_fr: string;
-  label_en: string;
+  label_gh?: string;
+  label_fr?: string;
+  label_en?: string;
+  audio?: string;
   content_gh: string;
   content_fr: string;
   content_en: string;
@@ -46,6 +47,7 @@ export interface LessonItem {
   label_gh: string;
   label_fr: string;
   label_en: string;
+  audio?: string;
   parts: LessonPart[];
 }
 
