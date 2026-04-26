@@ -561,7 +561,6 @@ export class LessonFormComponent implements OnInit, OnDestroy {
     try {
       console.log('Saving chapter', this.chapter);
       await this.chapterSvc.saveChapter(this.chapter);
-      console.log('Chapter saved successfully');
       this.clearDraft();
       this.toast.success(
         `"${this.chapter.label_fr || this.chapter.label_gh}" saved`
