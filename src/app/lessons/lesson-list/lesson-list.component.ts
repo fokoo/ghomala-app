@@ -37,7 +37,18 @@ import { Chapter } from '../../shared/models';
                   [disabled]="importing()"
                   title="Import all chapters from a JSON / JS file">
             @if (importing()) { <span class="loading-spinner"></span> } @else { ⬆ }
-            Import All
+            Import JSON
+          </button>
+
+          <input type="file" accept=".xlsx,.xls"
+                 (change)="onImportExcel($event)"
+                 style="display:none" #importExcelInput>
+          <button class="btn btn-secondary btn-sm"
+                  (click)="importExcelInput.click()"
+                  [disabled]="importing()"
+                  title="Import chapters from an Excel file">
+            @if (importing()) { <span class="loading-spinner"></span> } @else { ⬆ }
+            Import Excel
           </button>
 
           <a routerLink="/lessons/new" class="btn btn-primary btn-sm">＋ New Chapter</a>
@@ -197,7 +208,7 @@ export class LessonListComponent implements OnInit {
   async exportXlsx() {
     this.exporting.set(true);
     try {
-      await this.excel.exportChapters(this.chapters());
+      this.excel.exportChapters(this.chapters());  // sync — SheetJS
       this.toast.success('Excel file downloaded');
     } catch (e: any) {
       this.toast.error('Export failed: ' + e.message);
@@ -252,6 +263,31 @@ export class LessonListComponent implements OnInit {
   }
 
   // ── Delete ───────────────────────────────────────────────────
+
+  async onImportExcel(e: Event) {
+    const file = (e.target as HTMLInputElement).files?.[0];
+    if (!file) return;
+    (e.target as HTMLInputElement).value = '';
+    this.importing.set(true);
+    try {
+      const chapters = await this.excel.importChapters(file);
+      let saved = 0;
+      for (const ch of chapters) {
+        try {
+          await this.chapterSvc.saveChapter(ch);
+          saved++;
+        } catch (err: any) {
+          this.toast.error(`Failed to save "${ch.id}": ${err.message}`);
+        }
+      }
+      this.chapters.set(await this.chapterSvc.getChapters());
+      this.toast.success(`Imported ${saved}/${chapters.length} chapters from Excel`);
+    } catch (err: any) {
+      this.toast.error('Excel import failed: ' + err.message);
+    } finally {
+      this.importing.set(false);
+    }
+  }
 
   promptDelete(ch: Chapter) {
     this.chapterToDelete.set(ch);
