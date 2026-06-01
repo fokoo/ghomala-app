@@ -11,6 +11,8 @@ export class AuthService {
   readonly ready       = signal(false);
 
   private idleTimer:      ReturnType<typeof setTimeout> | null = null;
+  private idleInterval:   ReturnType<typeof setInterval> | null = null;
+  private lastActivity    = Date.now();
   private boundResetIdle  = () => this.resetIdleTimer();
   private profileLoading  = false; // guard against concurrent loadProfile calls
 
@@ -118,27 +120,33 @@ export class AuthService {
 
   private startIdleTimer(): void {
     this.stopIdleTimer();
+    this.lastActivity = Date.now();
+
+    // Record activity time on each user event — simple and Zone.js-safe
     this.zone.runOutsideAngular(() => {
       IDLE_EVTS.forEach(e =>
         window.addEventListener(e, this.boundResetIdle, { passive: true })
       );
-      this.idleTimer = setTimeout(() =>
-        this.zone.run(() => this.idleSignOut()), IDLE_MS
-      );
+
+      // Check every 30 seconds whether the user has been idle for IDLE_MS
+      // This is simpler and more reliable than resetting a setTimeout on each event
+      this.idleInterval = setInterval(() => {
+        if (Date.now() - this.lastActivity >= IDLE_MS) {
+          this.zone.run(() => this.idleSignOut());
+        }
+      }, 30_000);
     });
   }
 
   private stopIdleTimer(): void {
-    if (this.idleTimer) { clearTimeout(this.idleTimer); this.idleTimer = null; }
+    if (this.idleTimer)    { clearTimeout(this.idleTimer);      this.idleTimer    = null; }
+    if (this.idleInterval) { clearInterval(this.idleInterval);  this.idleInterval = null; }
     IDLE_EVTS.forEach(e => window.removeEventListener(e, this.boundResetIdle));
   }
 
+  // boundResetIdle now just updates the timestamp — no setTimeout manipulation
   private resetIdleTimer(): void {
-    if (!this.idleTimer) return;
-    clearTimeout(this.idleTimer);
-    this.idleTimer = setTimeout(() =>
-      this.zone.run(() => this.idleSignOut()), IDLE_MS
-    );
+    this.lastActivity = Date.now();
   }
 
   private async idleSignOut(): Promise<void> {

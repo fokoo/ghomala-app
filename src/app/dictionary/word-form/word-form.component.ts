@@ -479,6 +479,7 @@ export class WordFormComponent implements OnInit {
 
   loading          = signal(false);
   saving           = signal(false);
+  saveError        = signal('');
   allDone          = signal(false);
   isEdit           = signal(false);
   isNextAudio      = signal(false);
@@ -581,7 +582,7 @@ export class WordFormComponent implements OnInit {
     this.pendingAudioFile.set(null);
     this.pendingImageFile.set(null);
     try {
-      const w = await this.wordSvc.getNextWordWithoutAudio();
+      const w = await this.wordSvc.getNextWordWithoutAudio(this.wordId() ?? undefined);
       if (w) {
         this.isEdit.set(true);
         this.wordId.set(w.id!);
@@ -642,39 +643,78 @@ export class WordFormComponent implements OnInit {
       return;
     }
 
-    // Auto-generate id if still empty
+    // Auto-generate id_ghom if missing
     if (!this.draft.id_ghom) {
       this.draft.id_ghom = bijective.encode(this.draft.word_ghomala);
     }
 
     this.saving.set(true);
+    this.saveError.set('');
+
+    // Safety net: force saving=false after 30s so the button never locks up
+    const timeout = setTimeout(() => {
+      if (this.saving()) {
+        this.saving.set(false);
+        this.saveError.set('Save timed out after 30 seconds. Check your connection and try again.');
+        console.error('[save] timed out');
+      }
+    }, 30_000);
+
     try {
       const payload: Partial<Word> = { ...this.draft };
 
+      // ── Upload audio ──────────────────────────────────────
       if (this.pendingAudioFile()) {
-        // Use id_ghom as filename so all words with the same Ghomala' form
-        // share the same URL — client apps can construct it without a DB lookup.
         const idGhom = this.draft.id_ghom!;
-        payload.audio_ghomala = await this.wordSvc.uploadAudio(this.pendingAudioFile()!, idGhom);
-        this.draft.audio_ghomala = payload.audio_ghomala;
-        this.pendingAudioFile.set(null);
+        console.log('[save] uploading audio for', idGhom);
+        try {
+          payload.audio_ghomala = await this.wordSvc.uploadAudio(
+            this.pendingAudioFile()!, idGhom
+          );
+          this.draft.audio_ghomala = payload.audio_ghomala;
+          this.pendingAudioFile.set(null);
+          console.log('[save] audio uploaded:', payload.audio_ghomala);
+        } catch (audioErr: any) {
+          // Audio failure is non-fatal — warn and continue saving the word
+          const msg = 'Audio upload failed: ' + (audioErr.message ?? audioErr);
+          console.error('[save] audio error:', msg);
+          this.toast.warning(msg + ' — word will be saved without audio.');
+          payload.audio_ghomala = this.draft.audio_ghomala?.startsWith('blob:')
+            ? undefined
+            : this.draft.audio_ghomala;
+        }
       }
 
-      const storageId = this.wordId() ?? ('tmp-' + Date.now());
-
+      // ── Upload image ──────────────────────────────────────
       if (this.pendingImageFile()) {
-        payload.image_url = await this.wordSvc.uploadImage(this.pendingImageFile()!, storageId);
-        this.draft.image_url = payload.image_url;
-        this.pendingImageFile.set(null);
+        const storageId = this.wordId() ?? ('tmp-' + Date.now());
+        console.log('[save] uploading image for', storageId);
+        try {
+          payload.image_url = await this.wordSvc.uploadImage(
+            this.pendingImageFile()!, storageId
+          );
+          this.draft.image_url = payload.image_url;
+          this.pendingImageFile.set(null);
+        } catch (imgErr: any) {
+          const msg = 'Image upload failed: ' + (imgErr.message ?? imgErr);
+          console.error('[save] image error:', msg);
+          this.toast.warning(msg + ' — word will be saved without image.');
+          payload.image_url = undefined;
+        }
       }
 
+      // ── Create or update ──────────────────────────────────
       if (this.isEdit() && this.wordId()) {
+        console.log('[save] updating word', this.wordId());
         const updated = await this.wordSvc.updateWord(this.wordId()!, payload);
+        console.log('[save] updated OK');
         this.draft = wordToDraft(updated);
         this.toast.success(`"${updated.word_ghomala}" saved`);
         if (this.isNextAudio()) setTimeout(() => this.loadNextWithoutAudio(), 900);
       } else {
+        console.log('[save] creating word');
         const created = await this.wordSvc.createWord(payload);
+        console.log('[save] created OK', created.id);
         this.toast.success(`"${created.word_ghomala}" created`);
         this.isEdit.set(true);
         this.wordId.set(created.id!);
@@ -682,9 +722,14 @@ export class WordFormComponent implements OnInit {
         this.draft = wordToDraft(created);
         this.router.navigate(['/words', created.id, 'edit'], { replaceUrl: true });
       }
+
     } catch (e: any) {
-      this.toast.error(e.message || 'Failed to save word');
+      const msg = e?.message || e?.error?.message || JSON.stringify(e) || 'Unknown error';
+      console.error('[save] fatal error:', msg, e);
+      this.saveError.set(msg);
+      this.toast.error('Save failed: ' + msg);
     } finally {
+      clearTimeout(timeout);
       this.saving.set(false);
     }
   }

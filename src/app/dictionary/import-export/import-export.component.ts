@@ -6,18 +6,30 @@ import { WordService } from '../../shared/services/word.service';
 import { SheetsService } from '../../shared/services/sheets.service';
 import { ToastService } from '../../shared/services/toast.service';
 import { AuthService } from '../../shared/services/auth.service';
+import { SupabaseService } from '../../shared/services/supabase.service';
+import {
+  ImportConflictModalComponent,
+  ImportConflict,
+  ConflictChoice,
+} from '../../shared/components/import-conflict-modal.component';
 import { Word } from '../../shared/models';
+
+interface DupGroup {
+  id_ghom: string;
+  words: Word[];
+  resolved?: boolean;
+}
 
 @Component({
   selector: 'app-import-export',
   standalone: true,
-  imports: [CommonModule, FormsModule, RouterLink],
+  imports: [CommonModule, FormsModule, RouterLink, ImportConflictModalComponent],
   template: `
     <div class="page-header">
       <div>
         <h1>Import / Export</h1>
-        <p class="text-muted text-sm" style="margin-top:0.25rem">
-          Bulk-manage dictionary data via JSON files or Google Sheets
+        <p class="text-muted text-sm" style="margin-top:.25rem">
+          Bulk-manage dictionary data
         </p>
       </div>
       <a routerLink="/words" class="btn btn-secondary btn-sm">← Back to words</a>
@@ -25,43 +37,37 @@ import { Word } from '../../shared/models';
 
     <div class="page-content">
 
-      <!-- ── TABS ──────────────────────────────────────────── -->
+      <!-- Tabs -->
       <div class="tabs" style="margin-bottom:1.5rem">
-        <div class="tab" [class.active]="tab==='json'"   (click)="tab='json'">
-          📄 JSON File
-        </div>
-        <div class="tab" [class.active]="tab==='sheets'" (click)="tab='sheets'">
-          📊 Google Sheets
-        </div>
-        <div class="tab" [class.active]="tab==='export'" (click)="tab='export'">
-          ⬇ Export
+        <div class="tab" [class.active]="tab==='json'"   (click)="tab='json'">📄 JSON</div>
+        <div class="tab" [class.active]="tab==='sheets'" (click)="tab='sheets'">📊 Sheets</div>
+        <div class="tab" [class.active]="tab==='export'" (click)="tab='export'">⬇ Export</div>
+        <div class="tab" [class.active]="tab==='dedup'"
+             (click)="tab='dedup'; loadDups()">
+          🧹 Deduplicate
+          @if (dupCount() > 0) {
+            <span class="badge badge-warning" style="margin-left:4px">{{ dupCount() }}</span>
+          }
         </div>
       </div>
 
-      <!-- ── JSON IMPORT ───────────────────────────────────── -->
+      <!-- ── JSON IMPORT ──────────────────────────────────────── -->
       @if (tab === 'json') {
         <div style="max-width:560px">
           <div class="card">
             <div class="form-section-title">⬆ Import Words from JSON</div>
             <p class="text-sm text-muted" style="margin-bottom:1.25rem">
-              Upload a JSON array. Legacy field names
-              (<code>autor</code>, <code>class</code>, <code>validated</code> 0/1,
-              <code>audio_ghomala_url</code>) are remapped automatically.
-              Comma-split for translations; pipe/semicolon-split for examples.
+              Legacy fields (<code>autor</code>, <code>class</code>,
+              <code>validated</code> 0/1, <code>audio_ghomala_url</code>)
+              are remapped. <code>id_ghom</code> is generated if missing.
+              Duplicates show a choice dialog.
             </p>
 
-            <div
-              class="drop-zone"
-              [class.drag-over]="dragOver()"
-              (dragover)="$event.preventDefault(); dragOver.set(true)"
-              (dragleave)="dragOver.set(false)"
-              (drop)="onDrop($event)"
-              (click)="fileInput.click()"
-              role="button"
-            >
-              <div class="drop-zone-icon">
-                @if (importFile()) { 📄 } @else { ⬆ }
-              </div>
+            <div class="drop-zone" [class.drag-over]="dragOver()"
+                 (dragover)="$event.preventDefault(); dragOver.set(true)"
+                 (dragleave)="dragOver.set(false)"
+                 (drop)="onDrop($event)" (click)="fileInput.click()" role="button">
+              <div class="drop-zone-icon">@if (importFile()) { 📄 } @else { ⬆ }</div>
               <div class="drop-zone-text">
                 @if (importFile()) {
                   <strong>{{ importFile()!.name }}</strong>
@@ -69,7 +75,7 @@ import { Word } from '../../shared/models';
                     {{ formatSize(importFile()!.size) }}
                   </div>
                 } @else {
-                  Drop a <strong>.json</strong> file here or click to browse
+                  Drop a <strong>.json</strong> file or click to browse
                 }
               </div>
             </div>
@@ -77,13 +83,12 @@ import { Word } from '../../shared/models';
                    (change)="onFileSelect($event)" style="display:none" #fileInput>
 
             @if (preview().length) {
-              <div style="margin-top:1rem;padding:0.875rem;background:var(--bg-elevated);
+              <div style="margin-top:1rem;padding:.875rem;background:var(--bg-elevated);
                           border:1px solid var(--border);border-radius:var(--radius)">
                 <div class="text-sm">
-                  <strong style="color:var(--amber)">{{ preview().length }}</strong>
-                  words ready to import
+                  <strong style="color:var(--amber)">{{ preview().length }}</strong> words ready
                 </div>
-                @for (w of preview().slice(0, 3); track w.word_ghomala) {
+                @for (w of preview().slice(0,3); track w.word_ghomala) {
                   <div class="text-xs text-muted" style="margin-top:3px">
                     · {{ w.word_ghomala }}
                     @if (w.words_french?.length) { — {{ w.words_french![0] }} }
@@ -98,14 +103,24 @@ import { Word } from '../../shared/models';
             @if (parseError()) {
               <div class="alert alert-error" style="margin-top:1rem">{{ parseError() }}</div>
             }
+
             @if (importResult()) {
               <div class="alert" style="margin-top:1rem"
                    [class]="importResult()!.errors.length ? 'alert-warning' : 'alert-success'">
                 <span>{{ importResult()!.errors.length ? '⚠' : '✓' }}</span>
                 <div>
-                  Imported <strong>{{ importResult()!.inserted }}</strong> words.
+                  Inserted <strong>{{ importResult()!.inserted }}</strong>
+                  @if (importResult()!.replaced) {
+                    · replaced <strong>{{ importResult()!.replaced }}</strong>
+                  }
+                  @if (importResult()!.merged) {
+                    · merged <strong>{{ importResult()!.merged }}</strong>
+                  }
+                  @if (importResult()!.skipped) {
+                    · skipped <strong>{{ importResult()!.skipped }}</strong>
+                  }
                   @if (importResult()!.errors.length) {
-                    <div class="text-xs" style="margin-top:4px">
+                    <div class="text-xs" style="margin-top:4px;color:var(--danger)">
                       {{ importResult()!.errors[0]?.message }}
                     </div>
                   }
@@ -113,56 +128,57 @@ import { Word } from '../../shared/models';
               </div>
             }
 
+            <!-- Progress during import -->
+            @if (importing()) {
+              <div style="margin-top:1rem">
+                <div style="display:flex;justify-content:space-between;
+                            font-size:.8rem;color:var(--text-muted);margin-bottom:4px">
+                  <span>Importing… {{ importProgress() }} / {{ preview().length }}</span>
+                  <span>{{ importProgressPct() }}%</span>
+                </div>
+                <div style="height:6px;background:var(--bg-elevated);
+                            border-radius:3px;overflow:hidden">
+                  <div style="height:100%;background:var(--amber);transition:width .3s"
+                       [style.width]="importProgressPct() + '%'"></div>
+                </div>
+              </div>
+            }
+
             <div class="flex gap-2" style="margin-top:1rem;flex-wrap:wrap">
-              <button class="btn btn-primary"
-                      (click)="doImport()"
+              <button class="btn btn-primary" (click)="doImport()"
                       [disabled]="!preview().length || importing()">
-                @if (importing()) { <span class="loading-spinner"></span> }
-                @else { ⬆ }
+                @if (importing()) { <span class="loading-spinner"></span> } @else { ⬆ }
                 Import {{ preview().length ? preview().length + ' words' : '' }}
               </button>
               @if (importFile()) {
-                <button class="btn btn-ghost btn-sm" (click)="resetImport()">
-                  Clear
-                </button>
+                <button class="btn btn-ghost btn-sm" (click)="resetImport()">Clear</button>
               }
             </div>
           </div>
         </div>
       }
 
-      <!-- ── GOOGLE SHEETS IMPORT ──────────────────────────── -->
+      <!-- ── SHEETS ───────────────────────────────────────────── -->
       @if (tab === 'sheets') {
         <div style="max-width:640px">
-          <div class="card" style="margin-bottom:1.5rem">
+          <div class="card">
             <div class="form-section-title">📊 Import from Google Sheets</div>
-
             <div class="alert alert-warning" style="margin-bottom:1.25rem">
               <span>ℹ</span>
               <div class="text-sm">
-                The sheet must be published as CSV:
-                <strong>File → Share → Publish to web → CSV → Publish</strong>.
-                Copy the URL and paste it below.
+                <strong>File → Share → Publish to web → CSV → Publish</strong>
               </div>
             </div>
-
-            <!-- Words sheet -->
             <div class="form-group" style="margin-bottom:1rem">
               <label>Words Sheet URL</label>
               <input [(ngModel)]="wordsSheetUrl"
                      placeholder="https://docs.google.com/spreadsheets/d/.../pub?...&output=csv"
-                     style="font-size:0.8rem;font-family:var(--font-mono)">
-              <div class="form-hint">
-                Column names are matched case-insensitively.
-                <code>autor</code>, <code>class</code>, <code>validated</code> are remapped automatically.
-              </div>
+                     style="font-size:.8rem;font-family:var(--font-mono)">
             </div>
-
             <button class="btn btn-secondary" (click)="fetchWordsSheet()"
                     [disabled]="!wordsSheetUrl || sheetsLoading()">
-              @if (sheetsLoading()) { <span class="loading-spinner"></span> }
-              @else { ↓ }
-              Fetch & Preview
+              @if (sheetsLoading()) { <span class="loading-spinner"></span> } @else { ↓ }
+              Fetch &amp; Preview
             </button>
 
             @if (sheetsError()) {
@@ -170,38 +186,31 @@ import { Word } from '../../shared/models';
             }
 
             @if (sheetsPreview().length) {
-              <div style="margin-top:1rem;padding:0.875rem;background:var(--bg-elevated);
+              <div style="margin-top:1rem;padding:.875rem;background:var(--bg-elevated);
                           border:1px solid var(--border);border-radius:var(--radius)">
                 <div class="text-sm">
                   <strong style="color:var(--amber)">{{ sheetsPreview().length }}</strong>
-                  words fetched from sheet
+                  words fetched
                 </div>
-                @for (w of sheetsPreview().slice(0, 4); track w.word_ghomala) {
+                @for (w of sheetsPreview().slice(0,4); track w.word_ghomala) {
                   <div class="text-xs text-muted" style="margin-top:3px">
                     · {{ w.word_ghomala }}
                     @if (w.words_french?.length) { — {{ w.words_french![0] }} }
-                    @if (w.class_gram?.length) {
-                      <span class="badge badge-info" style="margin-left:4px">
-                        {{ w.class_gram![0] }}
-                      </span>
-                    }
                   </div>
-                }
-                @if (sheetsPreview().length > 4) {
-                  <div class="text-xs text-muted">… and {{ sheetsPreview().length - 4 }} more</div>
                 }
               </div>
 
               @if (sheetsImportResult()) {
                 <div class="alert" style="margin-top:1rem"
-                     [class]="sheetsImportResult()!.errors.length ? 'alert-warning' : 'alert-success'">
+                     [class]="sheetsImportResult()!.errors.length?'alert-warning':'alert-success'">
                   <span>{{ sheetsImportResult()!.errors.length ? '⚠' : '✓' }}</span>
                   <div>
-                    Imported <strong>{{ sheetsImportResult()!.inserted }}</strong> words from sheet.
-                    @if (sheetsImportResult()!.errors.length) {
-                      <div class="text-xs" style="margin-top:4px">
-                        {{ sheetsImportResult()!.errors[0]?.message }}
-                      </div>
+                    Inserted <strong>{{ sheetsImportResult()!.inserted }}</strong>
+                    @if (sheetsImportResult()!.merged) {
+                      · merged <strong>{{ sheetsImportResult()!.merged }}</strong>
+                    }
+                    @if (sheetsImportResult()!.skipped) {
+                      · skipped <strong>{{ sheetsImportResult()!.skipped }}</strong>
                     }
                   </div>
                 </div>
@@ -210,44 +219,21 @@ import { Word } from '../../shared/models';
               <div class="flex gap-2" style="margin-top:1rem">
                 <button class="btn btn-primary" (click)="importFromSheets()"
                         [disabled]="sheetsImporting()">
-                  @if (sheetsImporting()) { <span class="loading-spinner"></span> }
-                  @else { ⬆ }
-                  Import {{ sheetsPreview().length }} words to DB
+                  @if (sheetsImporting()) { <span class="loading-spinner"></span> } @else { ⬆ }
+                  Import {{ sheetsPreview().length }} words
                 </button>
-                <button class="btn btn-ghost btn-sm" (click)="sheetsPreview.set([])">
-                  Clear
-                </button>
+                <button class="btn btn-ghost btn-sm" (click)="sheetsPreview.set([])">Clear</button>
               </div>
             }
-          </div>
-
-          <!-- Column mapping reference -->
-          <div class="card">
-            <div class="card-title">Expected column names</div>
-            <div class="table-container">
-              <table>
-                <thead><tr><th>Sheet column</th><th>Field</th><th>Split by</th></tr></thead>
-                <tbody>
-                  @for (m of columnMap; track m.col) {
-                    <tr>
-                      <td><code style="font-size:0.75rem">{{ m.col }}</code></td>
-                      <td class="text-sm text-muted">{{ m.field }}</td>
-                      <td class="text-xs text-muted">{{ m.split }}</td>
-                    </tr>
-                  }
-                </tbody>
-              </table>
-            </div>
           </div>
         </div>
       }
 
-      <!-- ── EXPORT ─────────────────────────────────────────── -->
+      <!-- ── EXPORT ───────────────────────────────────────────── -->
       @if (tab === 'export') {
         <div style="max-width:480px">
           <div class="card">
             <div class="form-section-title">⬇ Export Words to JSON</div>
-
             <div class="form-group" style="margin-bottom:1rem">
               <label>Filter by Status</label>
               <select [(ngModel)]="exportFilter">
@@ -256,79 +242,187 @@ import { Word } from '../../shared/models';
                 <option value="false">Pending only</option>
               </select>
             </div>
-
             <div class="form-group" style="margin-bottom:1.5rem">
               <label>Filename</label>
               <input [(ngModel)]="exportFilename" placeholder="words-export.json">
             </div>
-
             <button class="btn btn-primary"
                     style="width:100%;justify-content:center"
-                    (click)="doExport()"
-                    [disabled]="exporting()">
-              @if (exporting()) { <span class="loading-spinner"></span> }
-              @else { ⬇ }
+                    (click)="doExport()" [disabled]="exporting()">
+              @if (exporting()) { <span class="loading-spinner"></span> } @else { ⬇ }
               Download JSON
             </button>
           </div>
         </div>
       }
+
+      <!-- ── DEDUPLICATE ──────────────────────────────────────── -->
+      @if (tab === 'dedup') {
+        <div style="max-width:760px">
+          <div class="card" style="margin-bottom:1rem">
+            <div class="form-section-title">🧹 Duplicate id_ghom Cleaner</div>
+            <p class="text-sm text-muted" style="margin-bottom:.875rem">
+              Words sharing the same <code>id_ghom</code>.
+              For each group, choose what to keep.
+            </p>
+            <button class="btn btn-secondary btn-sm" (click)="loadDups()"
+                    [disabled]="dupsLoading()">
+              @if (dupsLoading()) { <span class="loading-spinner"></span> }
+              ⟳ Refresh
+            </button>
+          </div>
+
+          @if (dupsLoading()) {
+            <div style="padding:2rem;text-align:center">
+              <span class="loading-spinner"></span>
+            </div>
+          } @else if (!dupGroups().length) {
+            <div class="card" style="text-align:center;padding:2rem;color:var(--success)">
+              ✓ No duplicate id_ghom values found
+            </div>
+          } @else {
+            @for (grp of dupGroups(); track grp.id_ghom) {
+              @if (!grp.resolved) {
+                <div class="card"
+                     style="margin-bottom:1rem;border-left:3px solid var(--warning)">
+                  <div style="display:flex;align-items:center;justify-content:space-between;
+                              margin-bottom:.75rem">
+                    <div>
+                      <code style="font-size:.78rem;color:var(--amber)">{{ grp.id_ghom }}</code>
+                      <span class="text-xs text-muted" style="margin-left:.5rem">
+                        {{ grp.words.length }} duplicates
+                      </span>
+                    </div>
+                  </div>
+
+                  @for (w of grp.words; track w.id) {
+                    <div style="display:flex;align-items:flex-start;gap:.75rem;
+                                padding:.625rem .75rem;margin-bottom:4px;
+                                background:var(--bg-elevated);border-radius:var(--radius)">
+                      <div style="flex:1;min-width:0">
+                        <div style="font-family:var(--font-display);font-weight:600;
+                                    font-size:.9rem">
+                          {{ w.word_ghomala }}
+                        </div>
+                        <div class="text-xs text-muted">
+                          @if (w.words_french?.length) { FR: {{ w.words_french!.join(', ') }} }
+                          @if (w.audio_ghomala) { · 🔊 }
+                          @if (w.validated_bool) { · ✓ }
+                        </div>
+                      </div>
+                      <div class="flex gap-2">
+                        <button class="btn btn-primary btn-sm" (click)="keepOnly(grp, w)">
+                          Keep this
+                        </button>
+                        <button class="btn btn-ghost btn-sm"
+                                style="color:var(--danger)" (click)="deleteWord(grp, w)">
+                          Delete
+                        </button>
+                      </div>
+                    </div>
+                  }
+
+                  <div class="flex gap-2" style="margin-top:.75rem">
+                    <button class="btn btn-secondary btn-sm" (click)="mergeGroup(grp)">
+                      ⊕ Merge all into first
+                    </button>
+                    <button class="btn btn-ghost btn-sm"
+                            style="color:var(--danger)" (click)="deleteGroup(grp)">
+                      ✕ Delete all
+                    </button>
+                  </div>
+                </div>
+              }
+            }
+            @if (dupGroups().every(g => g.resolved)) {
+              <div class="card"
+                   style="text-align:center;padding:2rem;color:var(--success)">
+                ✓ All duplicates resolved
+              </div>
+            }
+          }
+        </div>
+      }
     </div>
+
+    <!-- Conflict dialog -->
+    <app-import-conflict-modal
+      [visible]="showConflict()"
+      [conflict]="currentConflict()"
+      (resolved)="onConflictResolved($event)" />
   `
 })
 export class ImportExportComponent {
 
-  tab: 'json' | 'sheets' | 'export' = 'json';
+  tab: 'json' | 'sheets' | 'export' | 'dedup' = 'json';
 
-  // JSON import state
-  dragOver     = signal(false);
-  importFile   = signal<File | null>(null);
-  preview      = signal<Partial<Word>[]>([]);
-  parseError   = signal('');
-  importResult = signal<{ inserted: number; errors: any[] } | null>(null);
-  importing    = signal(false);
+  // JSON import
+  dragOver       = signal(false);
+  importFile     = signal<File | null>(null);
+  preview        = signal<Partial<Word>[]>([]);
+  parseError     = signal('');
+  importResult   = signal<{
+    inserted: number; replaced: number; merged: number; skipped: number; errors: any[];
+  } | null>(null);
+  importing      = signal(false);
+  importProgress = signal(0);
+  importProgressPct = () =>
+    this.preview().length
+      ? Math.round((this.importProgress() / this.preview().length) * 100)
+      : 0;
 
-  // Sheets import state
-  wordsSheetUrl    = '';
-  sheetsLoading    = signal(false);
-  sheetsError      = signal('');
-  sheetsPreview    = signal<Partial<Word>[]>([]);
-  sheetsImporting  = signal(false);
-  sheetsImportResult = signal<{ inserted: number; errors: any[] } | null>(null);
+  // Conflict dialog
+  showConflict    = signal(false);
+  currentConflict = signal<ImportConflict | null>(null);
+  private conflictResolve!: (c: ConflictChoice) => void;
+  private globalChoice: ConflictChoice | null = null;
 
-  // Export state
+  // Sheets
+  wordsSheetUrl      = '';
+  sheetsLoading      = signal(false);
+  sheetsError        = signal('');
+  sheetsPreview      = signal<Partial<Word>[]>([]);
+  sheetsImporting    = signal(false);
+  sheetsImportResult = signal<{
+    inserted: number; replaced: number; merged: number; skipped: number; errors: any[];
+  } | null>(null);
+
+  // Export
   exportFilter   = '';
   exportFilename = 'words-export.json';
   exporting      = signal(false);
 
-  readonly columnMap = [
-    { col: 'word_ghomala',          field: 'word_ghomala',          split: '—' },
-    { col: 'id_ghom',               field: 'id_ghom',               split: '—' },
-    { col: 'plural_ghomala',        field: 'plural_ghomala',        split: '—' },
-    { col: 'synonyms',              field: 'synonyms',              split: 'comma' },
-    { col: 'antonyms',              field: 'antonyms',              split: 'comma' },
-    { col: 'others_form_ghomala',   field: 'others_form_ghomala',   split: 'comma' },
-    { col: 'words_french',          field: 'words_french',          split: 'comma' },
-    { col: 'words_english',         field: 'words_english',         split: 'comma' },
-    { col: 'examples_ghomala',      field: 'examples_ghomala',      split: '| then . ? !' },
-    { col: 'examples_french',       field: 'examples_french',       split: '| then . ? !' },
-    { col: 'examples_english',      field: 'examples_english',      split: '| then . ? !' },
-    { col: 'class  (or class_gram)',field: 'class_gram',            split: 'comma' },
-    { col: 'autor  (or author)',    field: 'author',                split: '—' },
-    { col: 'validated  (0 or 1)',   field: 'validated_bool',        split: '—' },
-    { col: 'tone_pattern_ghomala',  field: 'tone_pattern_ghomala',  split: '—' },
-    { col: 'audio_ghomala_url',     field: 'audio_ghomala',         split: '—' },
-    { col: 'image_url',             field: 'image_url',             split: '—' },
-  ];
+  // Dedup
+  dupGroups   = signal<DupGroup[]>([]);
+  dupsLoading = signal(false);
+  dupCount    = signal(0);
 
   constructor(
-    private wordSvc:  WordService,
+    private wordSvc:   WordService,
     private sheetsSvc: SheetsService,
-    private toast:    ToastService,
-    public  auth:     AuthService,
+    private toast:     ToastService,
+    public  auth:      AuthService,
+    private supa:      SupabaseService,
   ) {}
 
-  // ── JSON import ──────────────────────────────────────────────
+  // ── Conflict modal ────────────────────────────────────────────
+
+  private promptConflict(inc: Partial<Word>, ex: Word): Promise<ConflictChoice> {
+    if (this.globalChoice) return Promise.resolve(this.globalChoice);
+    return new Promise(resolve => {
+      this.currentConflict.set({ incoming: inc, existing: ex });
+      this.showConflict.set(true);
+      this.conflictResolve = resolve;
+    });
+  }
+
+  onConflictResolved(e: { choice: ConflictChoice; applyToAll: boolean }) {
+    this.showConflict.set(false);
+    if (e.applyToAll) this.globalChoice = e.choice;
+    this.conflictResolve?.(e.choice);
+  }
+
+  // ── JSON import ───────────────────────────────────────────────
 
   onDrop(e: DragEvent) {
     e.preventDefault();
@@ -345,31 +439,23 @@ export class ImportExportComponent {
 
   parseFile(file: File) {
     if (!file.name.toLowerCase().endsWith('.json')) {
-      this.parseError.set('Please select a .json file');
-      return;
+      this.parseError.set('Please select a .json file'); return;
     }
     this.importFile.set(file);
     this.parseError.set('');
     this.importResult.set(null);
-
     const reader = new FileReader();
-    reader.onload = (e) => {
+    reader.onload = (ev) => {
       try {
-        const raw  = JSON.parse(e.target?.result as string);
-        const rows: any[] = Array.isArray(raw) ? raw : [raw];
-        if (!rows.length) { this.parseError.set('File contains no words'); return; }
+        const raw  = JSON.parse(ev.target?.result as string);
+        const rows = Array.isArray(raw) ? raw : [raw];
+        if (!rows.length) { this.parseError.set('File is empty'); return; }
         const words = rows.map(r => this.sheetsSvc.mapWordRow(r));
-        const invalid = words.filter(w => !w.word_ghomala);
-        if (invalid.length) {
-          this.parseError.set(
-            `${invalid.length} record(s) missing "word_ghomala" — check your JSON`
-          );
+        if (words.filter(w => !w.word_ghomala).length) {
+          this.parseError.set('Some records are missing word_ghomala');
         }
         this.preview.set(words);
-      } catch {
-        this.parseError.set('Invalid JSON — could not parse file');
-        this.preview.set([]);
-      }
+      } catch { this.parseError.set('Invalid JSON'); }
     };
     reader.readAsText(file);
   }
@@ -379,28 +465,47 @@ export class ImportExportComponent {
     this.preview.set([]);
     this.parseError.set('');
     this.importResult.set(null);
+    this.importProgress.set(0);
+    this.globalChoice = null;
   }
 
   async doImport() {
     if (!this.preview().length) return;
     this.importing.set(true);
+    this.importProgress.set(0);
+    this.globalChoice = null;
+    let idx = 0;
     try {
-      const result = await this.wordSvc.importWords(this.preview());
+      const result = await this.wordSvc.importWords(
+        this.preview(),
+        async (inc, ex) => {
+          const choice = await this.promptConflict(inc, ex);
+          return choice;
+        },
+        (done) => { this.importProgress.set(done); },
+      );
       this.importResult.set(result);
-      if (result.errors.length === 0) {
-        this.toast.success(`Imported ${result.inserted} words successfully`);
+      const { inserted, replaced, merged, skipped, errors } = result;
+      const msg =
+        `${inserted} inserted` +
+        (replaced ? ` · ${replaced} replaced` : '') +
+        (merged   ? ` · ${merged} merged`   : '') +
+        (skipped  ? ` · ${skipped} skipped` : '');
+      if (!errors.length) {
+        this.toast.success(msg);
         this.resetImport();
       } else {
-        this.toast.warning(`Imported ${result.inserted} words with ${result.errors.length} error(s)`);
+        this.toast.warning(msg + ` · ${errors.length} error(s)`);
       }
     } catch (e: any) {
       this.toast.error('Import failed: ' + e.message);
     } finally {
       this.importing.set(false);
+      this.globalChoice = null;
     }
   }
 
-  // ── Google Sheets import ─────────────────────────────────────
+  // ── Sheets ────────────────────────────────────────────────────
 
   async fetchWordsSheet() {
     if (!this.wordsSheetUrl.trim()) return;
@@ -411,57 +516,148 @@ export class ImportExportComponent {
     try {
       const words = await this.sheetsSvc.fetchWords(this.wordsSheetUrl.trim());
       if (!words.length) {
-        this.sheetsError.set('No words found. Check the URL and that the sheet is published.');
+        this.sheetsError.set('No words found — check the URL.');
         return;
       }
       this.sheetsPreview.set(words);
-      this.toast.success(`Fetched ${words.length} words from sheet`);
+      this.toast.success(`Fetched ${words.length} words`);
     } catch (e: any) {
-      this.sheetsError.set(
-        e.message.includes('Failed to fetch')
-          ? 'Could not reach the sheet. Make sure it is published to the web (CSV format) and the URL is correct.'
-          : e.message
-      );
-    } finally {
-      this.sheetsLoading.set(false);
-    }
+      this.sheetsError.set(e.message.includes('Failed to fetch')
+        ? 'Could not reach the sheet. Make sure it is published as CSV.'
+        : e.message);
+    } finally { this.sheetsLoading.set(false); }
   }
 
   async importFromSheets() {
     if (!this.sheetsPreview().length) return;
     this.sheetsImporting.set(true);
+    this.globalChoice = null;
     try {
-      const result = await this.wordSvc.importWords(this.sheetsPreview());
+      const result = await this.wordSvc.importWords(
+        this.sheetsPreview(),
+        (inc, ex) => this.promptConflict(inc, ex),
+      );
       this.sheetsImportResult.set(result);
-      if (result.errors.length === 0) {
-        this.toast.success(`Imported ${result.inserted} words from sheet`);
-        this.sheetsPreview.set([]);
-      } else {
-        this.toast.warning(`Imported ${result.inserted} words with ${result.errors.length} error(s)`);
-      }
+      this.toast.success(
+        `${result.inserted} inserted · ${result.merged} merged · ${result.skipped} skipped`
+      );
     } catch (e: any) {
       this.toast.error('Import failed: ' + e.message);
     } finally {
       this.sheetsImporting.set(false);
+      this.globalChoice = null;
     }
   }
 
-  // ── Export ───────────────────────────────────────────────────
+  // ── Export ────────────────────────────────────────────────────
 
   async doExport() {
     this.exporting.set(true);
     try {
       const filters = this.exportFilter !== ''
-        ? { validated: this.exportFilter === 'true' }
-        : undefined;
+        ? { validated: this.exportFilter === 'true' } : undefined;
       const words = await this.wordSvc.exportWords(filters);
       this.wordSvc.downloadJson(words, this.exportFilename || 'words-export.json');
       this.toast.success(`Exported ${words.length} words`);
     } catch (e: any) {
       this.toast.error('Export failed: ' + e.message);
-    } finally {
-      this.exporting.set(false);
-    }
+    } finally { this.exporting.set(false); }
+  }
+
+  // ── Dedup ─────────────────────────────────────────────────────
+
+  async loadDups() {
+    if (this.tab !== 'dedup') return;
+    this.dupsLoading.set(true);
+    try {
+      const { data } = await this.supa.client
+        .from('words')
+        .select('id, id_ghom, word_ghomala, words_french, audio_ghomala, validated_bool')
+        .not('id_ghom', 'is', null)
+        .order('id_ghom');
+
+      const map = new Map<string, Word[]>();
+      for (const w of (data ?? [])) {
+        const k = w.id_ghom;
+        if (!map.has(k)) map.set(k, []);
+        map.get(k)!.push(w as Word);
+      }
+      const groups: DupGroup[] = [];
+      for (const [id_ghom, words] of map) {
+        if (words.length > 1) groups.push({ id_ghom, words });
+      }
+      this.dupGroups.set(groups);
+      this.dupCount.set(groups.length);
+    } catch (e: any) {
+      this.toast.error('Could not load duplicates: ' + e.message);
+    } finally { this.dupsLoading.set(false); }
+  }
+
+  async keepOnly(grp: DupGroup, keep: Word) {
+    try {
+      for (const w of grp.words.filter(x => x.id !== keep.id)) {
+        await this.supa.client.from('words').delete().eq('id', w.id);
+      }
+      grp.resolved = true;
+      this.dupGroups.update(g => [...g]);
+      this.dupCount.update(n => n - 1);
+      this.toast.success(`Kept "${keep.word_ghomala}"`);
+    } catch (e: any) { this.toast.error(e.message); }
+  }
+
+  async deleteWord(grp: DupGroup, word: Word) {
+    try {
+      await this.supa.client.from('words').delete().eq('id', word.id);
+      grp.words = grp.words.filter(w => w.id !== word.id);
+      if (grp.words.length <= 1) {
+        grp.resolved = true;
+        this.dupCount.update(n => n - 1);
+      }
+      this.dupGroups.update(g => [...g]);
+      this.toast.success(`Deleted "${word.word_ghomala}"`);
+    } catch (e: any) { this.toast.error(e.message); }
+  }
+
+  async mergeGroup(grp: DupGroup) {
+    const [first, ...rest] = grp.words;
+    const uniq = (a: string[], b: string[]) =>
+      Array.from(new Set([...(a ?? []), ...(b ?? [])])).filter(Boolean);
+    try {
+      const m = rest.reduce((acc, w) => ({
+        words_french:  uniq(acc.words_french  ?? [], w.words_french  ?? []),
+        words_english: uniq(acc.words_english ?? [], w.words_english ?? []),
+        synonyms:      uniq(acc.synonyms      ?? [], w.synonyms      ?? []),
+        class_gram:    uniq(acc.class_gram    ?? [], w.class_gram    ?? []),
+        audio_ghomala: acc.audio_ghomala || w.audio_ghomala,
+      }), {
+        words_french:  first.words_french  ?? [],
+        words_english: first.words_english ?? [],
+        synonyms:      first.synonyms      ?? [],
+        class_gram:    first.class_gram    ?? [],
+        audio_ghomala: first.audio_ghomala,
+      } as any);
+
+      await this.supa.client.from('words').update(m).eq('id', first.id);
+      for (const w of rest) {
+        await this.supa.client.from('words').delete().eq('id', w.id);
+      }
+      grp.resolved = true;
+      this.dupGroups.update(g => [...g]);
+      this.dupCount.update(n => n - 1);
+      this.toast.success(`Merged ${grp.words.length} entries into "${first.word_ghomala}"`);
+    } catch (e: any) { this.toast.error(e.message); }
+  }
+
+  async deleteGroup(grp: DupGroup) {
+    try {
+      for (const w of grp.words) {
+        await this.supa.client.from('words').delete().eq('id', w.id);
+      }
+      grp.resolved = true;
+      this.dupGroups.update(g => [...g]);
+      this.dupCount.update(n => n - 1);
+      this.toast.success(`Deleted all ${grp.words.length} entries`);
+    } catch (e: any) { this.toast.error(e.message); }
   }
 
   formatSize(bytes: number): string {
