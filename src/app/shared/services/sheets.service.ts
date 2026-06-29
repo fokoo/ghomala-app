@@ -1,5 +1,5 @@
 import { Injectable } from '@angular/core';
-import { Word } from '../models';
+import { Word, Chapter, LessonItem, ChapterLevel } from '../models';
 
 @Injectable({ providedIn: 'root' })
 export class SheetsService {
@@ -198,6 +198,106 @@ export class SheetsService {
     }
     if (cell || row.length) { row.push(cell); if (row.length) rows.push(row); }
     return rows;
+  }
+
+  // ── Chapter sheet import ────────────────────────────────────
+
+  /**
+   * Parse a published Google Sheet CSV into an array of Chapter objects.
+   *
+   * Expected flat structure (one row per LessonPart):
+   *
+   *  chapter_id | chapter_num | chapter_level | chapter_gh | chapter_fr | chapter_en |
+   *  chapter_description | chapter_author |
+   *  lesson_id | lesson_gh | lesson_fr | lesson_en |
+   *  part_id | part_label_gh | part_label_fr | part_label_en |
+   *  content_gh | content_fr | content_en |
+   *  question_gh | question_fr | question_en |
+   *  answers_gh  | answers_fr  | answers_en
+   *
+   *  answers_* cells use " | " as separator between choices.
+   *  Columns are matched case-insensitively.
+   */
+  async fetchChapters(url: string): Promise<Chapter[]> {
+    const rows = await this.fetchCsv(url);
+    if (rows.length < 2) throw new Error('Sheet has no data rows');
+
+    const headers = rows[0].map(h => h.trim().toLowerCase());
+    const dataRows = rows.slice(1).filter(r => r.some(c => c.trim()));
+
+    const norm = (row: string[], key: string): string => {
+      const idx = headers.indexOf(key.toLowerCase());
+      return idx >= 0 ? (row[idx] ?? '').trim() : '';
+    };
+
+    const splitPipe = (s: string): string[] =>
+      s ? s.split('|').map(x => x.trim()).filter(Boolean) : [];
+
+    const chapMap   = new Map<string, Chapter>();
+    const lessonMap = new Map<string, LessonItem>();
+
+    for (const row of dataRows) {
+      const chId = norm(row, 'chapter_id');
+      if (!chId) continue;
+
+      // ── Chapter ────────────────────────────────────────────
+      if (!chapMap.has(chId)) {
+        const lvl = norm(row, 'chapter_level');
+        chapMap.set(chId, {
+          id:             chId,
+          chapter_number: Number(norm(row, 'chapter_num'))  || undefined,
+          label_gh:       norm(row, 'chapter_gh'),
+          label_fr:       norm(row, 'chapter_fr'),
+          label_en:       norm(row, 'chapter_en'),
+          level:          (['Beginner','Intermediate','Advanced'].includes(lvl)
+                            ? lvl as ChapterLevel : undefined),
+          author:         norm(row, 'chapter_author')      || undefined,
+          description:    norm(row, 'chapter_description') || undefined,
+          lessons:        [],
+        });
+      }
+      const chapter = chapMap.get(chId)!;
+
+      // ── Lesson ─────────────────────────────────────────────
+      const lessonId  = norm(row, 'lesson_id');
+      const lessonKey = `${chId}::${lessonId}`;
+      if (lessonId && !lessonMap.has(lessonKey)) {
+        const lesson: LessonItem = {
+          id:       lessonId,
+          label_gh: norm(row, 'lesson_gh'),
+          label_fr: norm(row, 'lesson_fr'),
+          label_en: norm(row, 'lesson_en'),
+          parts:    [],
+        };
+        chapter.lessons.push(lesson);
+        lessonMap.set(lessonKey, lesson);
+      }
+      const lesson = lessonMap.get(lessonKey);
+      if (!lesson) continue;
+
+      // ── Part ───────────────────────────────────────────────
+      const partId = norm(row, 'part_id');
+      if (!partId) continue;
+
+      lesson.parts.push({
+        id:          partId,
+        label_gh:    norm(row, 'part_label_gh') || undefined,
+        label_fr:    norm(row, 'part_label_fr') || undefined,
+        label_en:    norm(row, 'part_label_en') || undefined,
+        content_gh:  norm(row, 'content_gh'),
+        content_fr:  norm(row, 'content_fr'),
+        content_en:  norm(row, 'content_en'),
+        question_gh: norm(row, 'question_gh') || undefined,
+        question_fr: norm(row, 'question_fr') || undefined,
+        question_en: norm(row, 'question_en') || undefined,
+        answers_gh:  splitPipe(norm(row, 'answers_gh')),
+        answers_fr:  splitPipe(norm(row, 'answers_fr')),
+        answers_en:  splitPipe(norm(row, 'answers_en')),
+      });
+    }
+
+    if (!chapMap.size) throw new Error('No chapter data found in sheet');
+    return Array.from(chapMap.values());
   }
 
   // ── Ghomala normalisation ────────────────────────────────────

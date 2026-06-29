@@ -17,7 +17,7 @@ import { Word } from '../../shared/models';
 interface DupGroup {
   id_ghom: string;
   words: Word[];
-  resolved?: boolean;
+  resolved: boolean;
 }
 
 @Component({
@@ -334,7 +334,7 @@ interface DupGroup {
                 </div>
               }
             }
-            @if (dupGroups().every(g => g.resolved)) {
+            @if (allResolved()) {
               <div class="card"
                    style="text-align:center;padding:2rem;color:var(--success)">
                 ✓ All duplicates resolved
@@ -584,7 +584,7 @@ export class ImportExportComponent {
       }
       const groups: DupGroup[] = [];
       for (const [id_ghom, words] of map) {
-        if (words.length > 1) groups.push({ id_ghom, words });
+        if (words.length > 1) groups.push({ id_ghom, words, resolved: false });
       }
       this.dupGroups.set(groups);
       this.dupCount.set(groups.length);
@@ -658,6 +658,11 @@ export class ImportExportComponent {
       this.dupCount.update(n => n - 1);
       this.toast.success(`Deleted all ${grp.words.length} entries`);
     } catch (e: any) { this.toast.error(e.message); }
+  }
+
+  allResolved(): boolean {
+    const gs = this.dupGroups();
+    return gs.length > 0 && gs.every(g => !!g.resolved);
   }
 
   formatSize(bytes: number): string {
