@@ -17,7 +17,7 @@ const BASE_KEYS = [
   { char: 'ɑ',  label: 'ɑ' },
   { char: 'ç',  label: 'ç' },
   { char: 'ø',  label: 'ø' },
-  { char: "'",  label: "'" },
+  { char: '\u02BC',  label: '\u02BC' },
 ];
 
 // Combining diacritics — applied to preceding character OR shown with 'a' preview

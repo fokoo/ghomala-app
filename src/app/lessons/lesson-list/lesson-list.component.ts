@@ -1,9 +1,7 @@
 import { Component, OnInit, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { RouterLink } from '@angular/router';
-import { FormsModule } from '@angular/forms';
 import { ChapterService } from '../../shared/services/chapter.service';
-import { SheetsService } from '../../shared/services/sheets.service';
 import { ExcelService } from '../../shared/services/excel.service';
 import { AuthService } from '../../shared/services/auth.service';
 import { ToastService } from '../../shared/services/toast.service';
@@ -13,7 +11,7 @@ import { Chapter } from '../../shared/models';
 @Component({
   selector: 'app-lesson-list',
   standalone: true,
-  imports: [CommonModule, FormsModule, RouterLink, ConfirmModalComponent],
+  imports: [CommonModule, RouterLink, ConfirmModalComponent],
   template: `
     <div class="page-header">
       <div>
@@ -53,49 +51,10 @@ import { Chapter } from '../../shared/models';
             Import Excel
           </button>
 
-          <button class="btn btn-secondary btn-sm"
-                  (click)="showSheetsInput.set(!showSheetsInput())"
-                  title="Import chapters from a published Google Sheet">
-            📊 Import Sheet
-          </button>
           <a routerLink="/lessons/new" class="btn btn-primary btn-sm">＋ New Chapter</a>
         }
       </div>
     </div>
-
-    <!-- Sheets import panel -->
-    @if (showSheetsInput()) {
-      <div class="card" style="margin-bottom:1.25rem">
-        <div class="form-section-title">📊 Import Chapters from Google Sheets</div>
-        <p class="text-sm text-muted" style="margin-bottom:.75rem">
-          Publish your sheet as CSV (File → Share → Publish to web → CSV),
-          paste the URL below. See the column format at
-          <a routerLink="/lessons" style="color:var(--amber)" (click)="downloadSample()">
-            ⬇ Download sample sheet
-          </a>.
-        </p>
-        <div style="display:flex;gap:.75rem;flex-wrap:wrap;align-items:flex-end">
-          <div class="form-group" style="flex:1;min-width:260px;margin:0">
-            <label>Published CSV URL</label>
-            <input [(ngModel)]="sheetsUrl"
-                   placeholder="https://docs.google.com/spreadsheets/d/.../pub?...&output=csv"
-                   style="font-size:.8rem;font-family:var(--font-mono)">
-          </div>
-          <button class="btn btn-primary" (click)="importFromSheet()"
-                  [disabled]="!sheetsUrl.trim() || sheetsLoading() || importing()">
-            @if (sheetsLoading() || importing()) { <span class="loading-spinner"></span> }
-            @else { ↓ }
-            Fetch &amp; Import
-          </button>
-          <button class="btn btn-secondary btn-sm" (click)="downloadSample()">
-            ⬇ Sample sheet
-          </button>
-        </div>
-        @if (sheetsError()) {
-          <div class="alert alert-error" style="margin-top:.75rem">{{ sheetsError() }}</div>
-        }
-      </div>
-    }
 
     <div class="page-content">
       @if (loading()) {
@@ -215,10 +174,6 @@ export class LessonListComponent implements OnInit {
   loading           = signal(true);
   exporting         = signal(false);
   importing         = signal(false);
-  sheetsUrl         = '';
-  sheetsLoading     = signal(false);
-  sheetsError       = signal('');
-  showSheetsInput   = signal(false);
   showDeleteConfirm = signal(false);
   chapterToDelete   = signal<Chapter | null>(null);
 
@@ -227,7 +182,6 @@ export class LessonListComponent implements OnInit {
 
   constructor(
     private chapterSvc: ChapterService,
-    private sheetsSvc:  SheetsService,
     private excel:      ExcelService,
     public  auth:       AuthService,
     private toast:      ToastService,
@@ -309,79 +263,6 @@ export class LessonListComponent implements OnInit {
   }
 
   // ── Delete ───────────────────────────────────────────────────
-
-  async importFromSheet() {
-    if (!this.sheetsUrl.trim()) return;
-    this.sheetsLoading.set(true);
-    this.sheetsError.set('');
-    try {
-      const chapters = await this.sheetsSvc.fetchChapters(this.sheetsUrl.trim());
-      this.sheetsLoading.set(false);
-      this.importing.set(true);
-      let saved = 0;
-      for (const ch of chapters) {
-        try { await this.chapterSvc.saveChapter(ch); saved++; }
-        catch (e: any) { this.toast.error(`Failed to save "${ch.id}": ${e.message}`); }
-      }
-      this.chapters.set(await this.chapterSvc.getChapters());
-      this.toast.success(`Imported ${saved}/${chapters.length} chapters from sheet`);
-      this.showSheetsInput.set(false);
-      this.sheetsUrl = '';
-    } catch (e: any) {
-      this.sheetsError.set(e.message.includes('Failed to fetch')
-        ? 'Could not reach the sheet. Make sure it is published as CSV.'
-        : e.message);
-    } finally {
-      this.sheetsLoading.set(false);
-      this.importing.set(false);
-    }
-  }
-
-  downloadSample() {
-    const header = [
-      'chapter_id','chapter_num','chapter_level','chapter_gh','chapter_fr','chapter_en',
-      'chapter_description','chapter_author',
-      'lesson_id','lesson_gh','lesson_fr','lesson_en',
-      'part_id','part_label_gh','part_label_fr','part_label_en',
-      'content_gh','content_fr','content_en',
-      'question_gh','question_fr','question_en',
-      'answers_gh','answers_fr','answers_en',
-    ];
-    const rows = [
-      ['ch1','1','Beginner','Chàp 1 — Alfàbɛ̀t','Chapitre 1 — Alphabet','Chapter 1 — Alphabet',
-       'Introduction to the Ghomala alphabet','Author Name',
-       'l1-1',"Wòm (Voyelles)",'Les voyelles','Vowels',
-       'p1','','','',
-       "Ghɔmálá' ŋwɔ' mghɛ wòm: a, e, i, o, u, ə, ʉ, ɔ, ɛ.",
-       "Ghɔmálá' a 9 voyelles.",
-       "Ghɔmálá' has 9 vowels.",
-       "Ghɔmálá' ŋwɔ' mghɛ wòm gə̀?",
-       "Combien de voyelles?",
-       "How many vowels?",
-       '9 | 7 | 5','9 | 7 | 5','9 | 7 | 5'],
-      ['ch1','1','Beginner','Chàp 1 — Alfàbɛ̀t','Chapitre 1 — Alphabet','Chapter 1 — Alphabet',
-       '','',
-       'l1-1',"Wòm (Voyelles)",'Les voyelles','Vowels',
-       'p2','','','',
-       "Wòm ə sǐ nkàŋ kə 'e'.",
-       "La voyelle ə se prononce comme 'e' dans 'le'.",
-       "The vowel ə is pronounced like 'a' in 'about'.",
-       'Ə sǐ nkàŋ gə̀?','Comment se prononce ə?','How is ə pronounced?',
-       "Kə 'e' | Kə 'a' | Kə 'i'",
-       "Comme 'e' dans 'le' | Comme 'a' | Comme 'i'",
-       "Like 'a' in about | Like 'e' in see | Like 'i'"],
-    ];
-    const csv = [header, ...rows]
-      .map(r => r.map(v => `"${String(v).replace(/"/g,'""')}"`).join(','))
-      .join('\n');
-    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-    const url  = URL.createObjectURL(blob);
-    const a    = Object.assign(document.createElement('a'),
-                   { href: url, download: 'chapters-sample.csv' });
-    document.body.appendChild(a); a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
-  }
 
   async onImportExcel(e: Event) {
     const file = (e.target as HTMLInputElement).files?.[0];

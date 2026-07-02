@@ -1,44 +1,69 @@
-import { Injectable } from '@angular/core';
+import { Injectable, NgZone } from '@angular/core';
 import { SupabaseService } from './supabase.service';
-import { Word, SearchLanguage } from '../models';
+import { Word } from '../models';
+import { expandWord, generateIdGhom, RichWordInput } from './word-expander';
+
+export type SearchLanguage = 'all' | 'ghomala' | 'french' | 'english';
+
+/**
+ * Wraps a promise with a hard timeout. Network requests (fetch, Supabase
+ * client calls) never time out on their own in the browser — if the
+ * connection stalls, the await hangs forever. This forces a rejection
+ * after `ms` so the UI can show a real error instead of spinning.
+ */
+function withTimeout<T>(promise: PromiseLike<T>, ms: number, label: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout>;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      console.error(`[WordService] "${label}" timed out after ${ms}ms`);
+      reject(new Error(`${label} timed out after ${ms / 1000}s — check your network connection`));
+    }, ms);
+  });
+  return Promise.race([Promise.resolve(promise), timeout]).finally(() => clearTimeout(timer));
+}
 
 @Injectable({ providedIn: 'root' })
 export class WordService {
-  constructor(private supa: SupabaseService) {}
+
+  constructor(private supa: SupabaseService, private zone: NgZone) {}
+
+  // ── Storage shortcut ──────────────────────────────────────────
+  get storage() { return this.supa.storage; }
+
+  // ── Read ──────────────────────────────────────────────────────
 
   async getWords(filters?: {
     validated?: boolean;
-    hasAudio?: boolean;
-    limit?: number;
-    offset?: number;
+    hasAudio?:  boolean;
+    limit?:     number;
+    offset?:    number;
   }): Promise<{ words: Word[]; count: number }> {
     let q = this.supa.client
       .from('words')
       .select('*', { count: 'exact' });
     if (filters?.validated !== undefined) q = q.eq('validated_bool', filters.validated);
-    if (filters?.hasAudio === true)  q = q.not('audio_ghomala', 'is', null).neq('audio_ghomala', '');
-    if (filters?.hasAudio === false) q = q.or('audio_ghomala.is.null,audio_ghomala.eq.');
+    if (filters?.hasAudio === true)  q = q.not('audio_ghomala', 'is', null);
+    if (filters?.hasAudio === false) q = q.is('audio_ghomala', null);
     const limit  = filters?.limit  ?? 25;
     const offset = filters?.offset ?? 0;
-    q = q.range(offset, offset + limit - 1).order('word_ghomala', { ascending: true });
+    q = q.range(offset, offset + limit - 1).order('ghomala', { ascending: true });
     const { data, error, count } = await q;
     if (error) throw error;
     return { words: (data ?? []) as Word[], count: count ?? 0 };
   }
 
-  async getWordById(id: string): Promise<Word> {
-    const { data, error } = await this.supa.client.from('words').select('*').eq('id', id).single();
+  async getWord(id: string): Promise<Word | null> {
+    const { data, error } = await this.supa.client
+      .from('words').select('*').eq('id', id).maybeSingle();
     if (error) throw error;
-    return data as Word;
+    return data as Word | null;
   }
 
   async getNextWordWithoutAudio(excludeId?: string): Promise<Word | null> {
     let q = this.supa.client
-      .from('words')
-      .select('*')
-      .or('audio_ghomala.is.null,audio_ghomala.eq.')
-      .order('word_ghomala', { ascending: true });
-    // Exclude the word currently being viewed so Skip always advances
+      .from('words').select('*')
+      .is('audio_ghomala', null)
+      .order('ghomala', { ascending: true });
     if (excludeId) q = q.neq('id', excludeId);
     const { data } = await q.limit(1).maybeSingle();
     return (data as Word) ?? null;
@@ -46,56 +71,57 @@ export class WordService {
 
   async searchWords(query: string, language: SearchLanguage = 'all'): Promise<Word[]> {
     if (!query.trim()) return [];
-
-    // All languages: use the server-side RPC that searches across all fields
-    if (language === 'all') return this.searchWordsAll(query);
-
-    // Ghomala' — search word_ghomala directly
     if (language === 'ghomala') {
       const { data } = await this.supa.client
         .from('words').select('*')
-        .ilike('word_ghomala', `%${query}%`)
-        .limit(25);
+        .ilike('ghomala', `%${query}%`).limit(50);
       return (data ?? []) as Word[];
     }
-
-    // French — search inside the words_french array using the RPC (ilike on arrays)
-    if (language === 'french') {
-      const { data } = await this.supa.client.rpc('search_words_all', { search_term: query });
-      return (data ?? []) as Word[];
-    }
-
-    // English — same RPC covers words_english
-    if (language === 'english') {
-      const { data } = await this.supa.client.rpc('search_words_all', { search_term: query });
-      return (data ?? []) as Word[];
-    }
-    return [];
+    // french, english, all → use RPC (searches arrays)
+    const { data } = await this.supa.client
+      .rpc('search_words_all', { search_term: query });
+    return (data ?? []) as Word[];
   }
 
-  async searchWordsAll(query: string): Promise<Word[]> {
-    if (!query.trim()) return [];
-    const { data, error } = await this.supa.client.rpc('search_words_all', { search_term: query });
-    if (!error && data?.length) return data as Word[];
-    // Fallback: Ghomala only
-    const { data: fallback } = await this.supa.client
-      .from('words').select('*').ilike('word_ghomala', `%${query}%`).limit(20);
-    return (fallback ?? []) as Word[];
-  }
+  // ── Write ─────────────────────────────────────────────────────
 
   async createWord(word: Partial<Word>): Promise<Word> {
-    const { data, error } = await this.supa.client
-      .from('words').insert(this.sanitise(word)).select().single();
+    const row = this.sanitise(word);
+    console.log('[createWord] inserting:', row);
+
+    if (!navigator.onLine) {
+      throw new Error('No internet connection — please check your network.');
+    }
+    const { data, error } = await this.zone.runOutsideAngular(() =>
+      withTimeout(
+        this.supa.client.from('words').insert(row).select().single(),
+        15_000,
+        'Create word (database insert)',
+      )
+    );
     if (error) {
-      console.error('[word] createWord error:', error.code, error.message, error.details);
+      console.error('[createWord] DB error:', error);
       throw error;
     }
+    console.log('[createWord] OK:', data);
     return data as Word;
   }
 
   async updateWord(id: string, word: Partial<Word>): Promise<Word> {
-    const { data, error } = await this.supa.client.from('words').update(this.sanitise(word)).eq('id', id).select().single();
-    if (error) throw error;
+    const row = this.sanitise(word);
+    console.log('[updateWord]', id, 'updating:', row);
+    const { data, error } = await this.zone.runOutsideAngular(() =>
+      withTimeout(
+        this.supa.client.from('words').update(row).eq('id', id).select().single(),
+        15_000,
+        'Update word (database update)',
+      )
+    );
+    if (error) {
+      console.error('[updateWord] DB error:', error);
+      throw error;
+    }
+    console.log('[updateWord] OK:', data);
     return data as Word;
   }
 
@@ -104,317 +130,170 @@ export class WordService {
     if (error) throw error;
   }
 
+  // ── Audio upload ──────────────────────────────────────────────
+
   async uploadAudio(file: File, idGhom: string): Promise<string> {
-    // Derive extension from file.name; fall back to MIME type mapping.
-    // Never rely on file.type alone — it can be empty or wrong for recorded audio.
-    const extFromName = file.name.split('.').pop()?.toLowerCase();
-    const mimeToExt: Record<string, string> = {
-      'audio/webm':  'webm',
-      'audio/ogg':   'ogg',
-      'audio/mp4':   'm4a',
-      'audio/mpeg':  'mp3',
-      'audio/aac':   'aac',
-      'audio/wav':   'wav',
-      'audio/x-wav': 'wav',
-    };
-    const ext = (extFromName && extFromName.length <= 4 && extFromName !== 'undefined')
-      ? extFromName
-      : (mimeToExt[file.type] ?? 'webm');
-
-    // Derive content-type from extension — more reliable than file.type
-    const extToMime: Record<string, string> = {
-      'webm': 'audio/webm',
-      'ogg':  'audio/ogg',
-      'm4a':  'audio/mp4',
-      'mp3':  'audio/mpeg',
-      'aac':  'audio/aac',
-      'wav':  'audio/wav',
-    };
-    const contentType = extToMime[ext] ?? 'audio/webm';
-
-    const storagePath = `audio/${idGhom}.${ext}`;
-    console.log('[uploadAudio] uploading', file.name, '→', storagePath, contentType);
-
-    const { error } = await this.supa.storage
-      .from('word-media')
-      .upload(storagePath, file, { upsert: true, contentType });
-
+    if (!navigator.onLine) {
+      throw new Error('No internet connection — please check your network.');
+    }
+    // Always store as .m4a — works on iOS + Android + all browsers
+    const storagePath = `audio/${idGhom}.m4a`;
+    const contentType = 'audio/mp4';
+    console.log('[uploadAudio]', file.name, `(${(file.size / 1024).toFixed(0)}KB)`, '→', storagePath);
+    const { error } = await this.zone.runOutsideAngular(() =>
+      withTimeout(
+        this.supa.storage.from('word-media').upload(storagePath, file, { upsert: true, contentType }),
+        20_000,
+        'Audio upload',
+      )
+    );
     if (error) {
-      console.error('[uploadAudio] error:', error.message);
+      console.error('[uploadAudio] Storage error:', error);
       throw new Error('Audio upload failed: ' + error.message);
     }
     const url = this.supa.storage.from('word-media').getPublicUrl(storagePath).data.publicUrl;
-    console.log('[uploadAudio] success:', url);
+    console.log('[uploadAudio] OK:', url);
     return url;
   }
 
-  async uploadImage(file: File, wordId: string): Promise<string> {
-    const ext = file.name.split('.').pop() ?? 'jpg';
-    const path = `images/${wordId}.${ext}`;
-    const { error } = await this.supa.storage.from('word-media').upload(path, file, { upsert: true, contentType: file.type });
-    if (error) throw error;
-    return this.supa.storage.from('word-media').getPublicUrl(path).data.publicUrl;
-  }
+  // ── Import with expansion ─────────────────────────────────────
 
   /**
-   * Scan incoming words for conflicts (same word_ghomala already in DB).
-   * Returns: { toInsert, conflicts }
-   * conflicts = { incoming, existing } pairs for the caller to resolve.
-   */
-  async detectImportConflicts(words: Partial<Word>[]): Promise<{
-    toInsert: Partial<Word>[];
-    conflicts: { incoming: Partial<Word>; existing: Word }[];
-  }> {
-    const toInsert: Partial<Word>[] = [];
-    const conflicts: { incoming: Partial<Word>; existing: Word }[] = [];
-
-    for (const word of words.map(w => this.sanitise(w))) {
-      const ghomala = (word as any).word_ghomala?.trim();
-      if (!ghomala) continue;
-      const { data } = await this.supa.client
-        .from('words')
-        .select('*')
-        .eq('word_ghomala', ghomala)
-        .maybeSingle();
-      if (data) conflicts.push({ incoming: word, existing: data as Word });
-      else toInsert.push(word);
-    }
-    return { toInsert, conflicts };
-  }
-
-  /** Insert words that have no conflict. */
-  async insertWords(words: Partial<Word>[]): Promise<{ inserted: number; errors: any[] }> {
-    const errors: any[] = [];
-    let inserted = 0;
-    const CHUNK = 25;
-    for (let i = 0; i < words.length; i += CHUNK) {
-      const chunk = words.slice(i, i + CHUNK).map(w => this.sanitise(w));
-      const { data, error } = await this.supa.client.from('words').insert(chunk).select();
-      if (error) { errors.push({ index: i, message: error.message }); }
-      else inserted += data?.length ?? 0;
-    }
-    return { inserted, errors };
-  }
-
-  /** Merge incoming word INTO existing: union translations, add to synonyms. */
-  async mergeWord(existing: Word, incoming: Partial<Word>): Promise<void> {
-    const union = (a: string[] = [], b: string[] = []) =>
-      Array.from(new Set([...a, ...b])).filter(Boolean);
-    const { error } = await this.supa.client
-      .from('words')
-      .update({
-        synonyms:      union(existing.synonyms, [...(incoming.synonyms ?? []), incoming.word_ghomala!]),
-        words_french:  union(existing.words_french,  incoming.words_french),
-        words_english: union(existing.words_english, incoming.words_english),
-        class_gram:    union(existing.class_gram,    incoming.class_gram),
-        examples_ghomala: union(existing.examples_ghomala, incoming.examples_ghomala),
-        examples_french:  union(existing.examples_french,  incoming.examples_french),
-        examples_english: union(existing.examples_english, incoming.examples_english),
-      })
-      .eq('id', existing.id!);
-    if (error) throw error;
-  }
-
-  /** Replace existing word with incoming. */
-  async replaceWord(existing: Word, incoming: Partial<Word>): Promise<void> {
-    const { error } = await this.supa.client
-      .from('words')
-      .update(this.sanitise(incoming))
-      .eq('id', existing.id!);
-    if (error) throw error;
-  }
-
-  /** Delete a word by id. */
-  async deleteWordById(id: string): Promise<void> {
-    const { error } = await this.supa.client.from('words').delete().eq('id', id);
-    if (error) throw error;
-  }
-
-  /**
-   * Import words with interactive conflict resolution.
-   * onConflict callback is called for each duplicate word_ghomala.
-   * It receives the incoming + existing word and returns a choice:
-   *   'merge'   → merge translations/synonyms into existing row
-   *   'replace' → overwrite existing row with incoming data
-   *   'skip'    → leave existing unchanged, discard incoming
-   *   'stop'    → abort the rest of the import immediately
+   * Import rich records (from Firebase/Sheets) — each record is expanded
+   * into multiple flat Word rows using word-expander.ts.
+   * Duplicates (same id_ghom) are handled via onConflict callback.
    */
   async importWords(
-    words: Partial<Word>[],
-    onConflict?: (
-      incoming: Partial<Word>,
-      existing: Word,
-    ) => Promise<'merge' | 'replace' | 'skip' | 'stop'>,
+    inputs: RichWordInput[],
+    onConflict?: (incoming: Partial<Word>, existing: Word) => Promise<'merge' | 'replace' | 'skip' | 'stop'>,
     onProgress?: (done: number) => void,
   ): Promise<{ inserted: number; replaced: number; merged: number; skipped: number; errors: any[] }> {
-    const errors: any[] = [];
-    let inserted = 0, replaced = 0, merged = 0, skipped = 0;
 
-    for (const raw of words) {
-      const word    = this.sanitise(raw);
-      const ghomala = (word as any).word_ghomala?.trim();
-      if (!ghomala) continue;
-
-      // Generate id_ghom if missing
-      if (!(word as any).id_ghom) {
-        (word as any).id_ghom = this.generateIdGhom(ghomala);
+    // Expand all inputs into flat rows, deduplicate within the batch
+    const allRows = new Map<string, Partial<Word>>();
+    for (const input of inputs) {
+      for (const row of expandWord(input)) {
+        const key = row.id_ghom!;
+        if (!allRows.has(key)) allRows.set(key, row);
       }
+    }
 
+    const rows = Array.from(allRows.values());
+    console.log(`[importWords] ${inputs.length} inputs expanded to ${rows.length} rows`);
+
+    let inserted = 0, replaced = 0, merged = 0, skipped = 0;
+    const errors: any[] = [];
+    let done = 0;
+
+    for (const row of rows) {
       try {
-        // Check for existing word with same word_ghomala
         const { data: existing } = await this.supa.client
-          .from('words')
-          .select('*')
-          .eq('word_ghomala', ghomala)
-          .maybeSingle();
+          .from('words').select('*')
+          .eq('id_ghom', row.id_ghom!).maybeSingle();
 
         if (existing) {
           const choice = onConflict
-            ? await onConflict(word as Partial<Word>, existing as Word)
+            ? await onConflict(row, existing as Word)
             : 'skip';
 
           if (choice === 'stop') break;
 
-          if (choice === 'skip') {
-            skipped++;
-            continue;
-          }
-
-          if (choice === 'replace') {
+          if (choice === 'skip') { skipped++; }
+          else if (choice === 'replace') {
             const { error } = await this.supa.client
-              .from('words')
-              .update({ ...word, id_ghom: existing.id_ghom ?? (word as any).id_ghom })
-              .eq('id', existing.id);
+              .from('words').update(this.sanitise(row)).eq('id', existing.id);
             if (error) throw error;
             replaced++;
-            continue;
-          }
-
-          if (choice === 'merge') {
+          } else if (choice === 'merge') {
             const uniq = (a: string[], b: string[]) =>
               Array.from(new Set([...(a ?? []), ...(b ?? [])])).filter(Boolean);
-            const { error } = await this.supa.client
-              .from('words')
-              .update({
-                words_french:  uniq(existing.words_french  ?? [], (word as any).words_french  ?? []),
-                words_english: uniq(existing.words_english ?? [], (word as any).words_english ?? []),
-                synonyms:      uniq(existing.synonyms      ?? [], (word as any).synonyms      ?? []),
-                class_gram:    uniq(existing.class_gram    ?? [], (word as any).class_gram    ?? []),
-                audio_ghomala: existing.audio_ghomala || (word as any).audio_ghomala || null,
-              })
-              .eq('id', existing.id);
+            const { error } = await this.supa.client.from('words').update({
+              french:  uniq(existing.french  ?? [], (row as any).french  ?? []) || null,
+              english: uniq(existing.english ?? [], (row as any).english ?? []) || null,
+              audio_ghomala: existing.audio_ghomala || (row as any).audio_ghomala || null,
+            }).eq('id', existing.id);
             if (error) throw error;
             merged++;
-            continue;
           }
+        } else {
+          const { error } = await this.supa.client.from('words').insert(this.sanitise(row));
+          if (error) throw error;
+          inserted++;
         }
-
-        // No conflict — plain insert
-        const { error } = await this.supa.client.from('words').insert(word);
-        if (error) throw error;
-        inserted++;
       } catch (e: any) {
-        console.error('[importWords] error on', ghomala, ':', e.message);
-        errors.push({ word: ghomala, message: e.message });
+        console.error('[importWords] error on', row.ghomala, ':', e.message);
+        errors.push({ word: row.ghomala, message: e.message });
       }
 
-      // Report progress after every word
-      onProgress?.(inserted + replaced + merged + skipped + errors.length);
+      done++;
+      onProgress?.(done);
     }
 
     return { inserted, replaced, merged, skipped, errors };
   }
 
-  /** Generate a bijective-style id_ghom from word_ghomala. */
-  private generateIdGhom(word: string): string {
-    // Normalise then encode as base62
-    const norm = word
-      .trim()
-      .toLowerCase()
-      .replace(/\u01DD/g, '\u0259')   // ǝ → ə
-      .replace(/[\u2019\u02BC]/g, "'") // apostrophe variants
-      .normalize('NFC');
-    // Simple hash fallback if full bijective encoder not available here
-    let h = 0n;
-    for (const ch of norm) {
-      h = (h * 31n + BigInt(ch.codePointAt(0) ?? 0)) % (2n ** 48n);
-    }
-    const base62 = '0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ';
-    let id = '';
-    let n = h;
-    while (n > 0n) { id = base62[Number(n % 62n)] + id; n /= 62n; }
-    return id || '0';
+  // ── Stats ─────────────────────────────────────────────────────
+
+  async getStats(): Promise<{ total: number; validated: number; withAudio: number }> {
+    const [{ count: total }, { count: validated }, { count: withAudio }] = await Promise.all([
+      this.supa.client.from('words').select('*', { count: 'exact', head: true }),
+      this.supa.client.from('words').select('*', { count: 'exact', head: true }).eq('validated_bool', true),
+      this.supa.client.from('words').select('*', { count: 'exact', head: true }).not('audio_ghomala', 'is', null),
+    ]);
+    return {
+      total:     total     ?? 0,
+      validated: validated ?? 0,
+      withAudio: withAudio ?? 0,
+    };
   }
 
+  // ── Export ────────────────────────────────────────────────────
 
   async exportWords(filters?: { validated?: boolean }): Promise<Word[]> {
-    let q = this.supa.client.from('words').select('*').order('word_ghomala');
+    let q = this.supa.client.from('words').select('*').order('ghomala');
     if (filters?.validated !== undefined) q = q.eq('validated_bool', filters.validated);
     const { data, error } = await q;
     if (error) throw error;
     return (data ?? []) as Word[];
   }
 
-  downloadJson(words: Word[], filename = 'words-export.json'): void {
+  downloadJson(words: Word[], filename: string) {
     const blob = new Blob([JSON.stringify(words, null, 2)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = Object.assign(document.createElement('a'), { href: url, download: filename });
-    document.body.appendChild(a);
-    a.click();
+    const url  = URL.createObjectURL(blob);
+    const a    = Object.assign(document.createElement('a'), { href: url, download: filename });
+    document.body.appendChild(a); a.click();
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
   }
 
-  async getStats(): Promise<{ total: number; validated: number; withAudio: number }> {
-    const [t, v, a] = await Promise.all([
-      this.supa.client.from('words').select('*', { count: 'exact', head: true }),
-      this.supa.client.from('words').select('*', { count: 'exact', head: true }).eq('validated_bool', true),
-      this.supa.client.from('words').select('*', { count: 'exact', head: true })
-        .not('audio_ghomala', 'is', null).neq('audio_ghomala', ''),
-    ]);
-    return { total: t.count ?? 0, validated: v.count ?? 0, withAudio: a.count ?? 0 };
-  }
+  // ── Sanitise ──────────────────────────────────────────────────
 
-  private sanitise(word: Partial<Word>): Partial<Word> {
-    const ARRAY_FIELDS: (keyof Word)[] = [
-      'others_form_ghomala', 'synonyms', 'antonyms',
-      'words_french', 'words_english',
-      'examples_ghomala', 'examples_french', 'examples_english', 'class_gram',
-    ];
-    const STRING_FIELDS: (keyof Word)[] = [
-      'word_ghomala', 'plural_ghomala', 'tone_pattern_ghomala',
-      'variants_ghomala', 'author', 'audio_ghomala',
-      'image_url', 'id_ghom',
-    ];
-
+  private sanitise(word: Partial<Word>): any {
     const out: any = { ...word };
 
-    // Array fields: empty array → NULL
-    for (const k of ARRAY_FIELDS) {
-      const v = out[k];
-      if (v == null || (Array.isArray(v) && v.length === 0)) {
+    // ghomala: required string
+    if (out.ghomala) out.ghomala = String(out.ghomala).trim();
+
+    // Generate id_ghom if missing
+    if (!out.id_ghom && out.ghomala) out.id_ghom = generateIdGhom(out.ghomala);
+
+    // Array fields: empty → null
+    for (const k of ['french', 'english', 'class_gram'] as const) {
+      if (!Array.isArray(out[k]) || out[k].length === 0) {
         out[k] = null;
-      } else if (Array.isArray(v)) {
-        // Also filter out empty strings inside arrays
-        out[k] = v.map((s: any) => String(s).trim()).filter(Boolean);
+      } else {
+        out[k] = out[k].map((s: string) => String(s).trim()).filter(Boolean);
         if (out[k].length === 0) out[k] = null;
       }
     }
 
-    // String fields: empty string / whitespace-only → NULL
-    for (const k of STRING_FIELDS) {
-      const v = out[k];
-      if (v == null || String(v).trim() === '') {
-        out[k] = null;
-      } else {
-        out[k] = String(v).trim();
-      }
+    // String fields: empty → null
+    for (const k of ['audio_ghomala', 'author', 'id_ghom'] as const) {
+      if (!out[k] || String(out[k]).trim() === '') out[k] = null;
     }
 
-    // Remove undefined keys entirely (not sent to Supabase)
-    for (const k of Object.keys(out)) {
-      if (out[k] === undefined) delete out[k];
-    }
+    // Remove undefined
+    Object.keys(out).forEach(k => out[k] === undefined && delete out[k]);
 
     return out;
   }

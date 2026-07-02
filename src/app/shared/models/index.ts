@@ -1,27 +1,16 @@
 // ── Word ──────────────────────────────────────────────────────
 export interface Word {
   id?: string;
-  id_ghom?: string;
-  word_ghomala: string;
-  others_form_ghomala?: string[];
-  synonyms?: string[];
-  antonyms?: string[];
-  plural_ghomala?: string;
-  words_french?: string[];
-  words_english?: string[];
-  examples_ghomala?: string[];
-  examples_french?: string[];
-  examples_english?: string[];
+  id_ghom?: string;        // bijective(ghomala) — unique key used for audio lookup
+  ghomala: string;         // ONE word or expression (the audio key)
+  french?: string[];       // optional translations / examples in French
+  english?: string[];      // optional translations / examples in English
+  audio_ghomala?: string;  // Supabase Storage URL (.m4a)
   class_gram?: string[];
   author?: string;
   validated_bool?: boolean;
-  audio_ghomala?: string;
-  tone_pattern_ghomala?: string;
-  variants_ghomala?: string;
-  image_url?: string;
   created_at?: string;
   updated_at?: string;
-  created_by?: string;
 }
 
 // ── Lesson (matches ghomala-hybrid structure) ─────────────────

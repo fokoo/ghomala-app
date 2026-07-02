@@ -7,6 +7,19 @@ export class SupabaseService {
   readonly client: SupabaseClient;
 
   constructor() {
+    if (!environment.supabaseUrl || environment.supabaseUrl.includes('YOUR_SUPABASE')) {
+      console.error(
+        '[SupabaseService] supabaseUrl is not configured in environment.ts — ' +
+        'every database call will hang or fail. Set environment.supabaseUrl.'
+      );
+    }
+    if (!environment.supabaseKey || environment.supabaseKey.includes('YOUR_SUPABASE')) {
+      console.error(
+        '[SupabaseService] supabaseKey is not configured in environment.ts — ' +
+        'every database call will hang or fail. Set environment.supabaseKey.'
+      );
+    }
+
     this.client = createClient(environment.supabaseUrl, environment.supabaseKey, {
       auth: {
         storage: window.localStorage,
@@ -14,9 +27,9 @@ export class SupabaseService {
         autoRefreshToken: true,
         persistSession: true,
         detectSessionInUrl: false,
-        // No-op lock: navigator.locks is intercepted by Zone.js and causes
-        // NavigatorLockAcquireTimeoutError. This bypasses it for a single-tab SPA.
-        // The generic <R> matches the LockFunc signature in @supabase/auth-js.
+        // No-op lock as a second layer of defense — used for any codepath
+        // that still calls the injected `lock` function instead of
+        // navigator.locks.request directly.
         lock: <R>(_n: string, _t: number, fn: () => Promise<R>): Promise<R> => fn(),
       },
     });

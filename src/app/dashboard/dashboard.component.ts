@@ -123,9 +123,9 @@ interface Stats {
               <tbody>
                 @for (w of recentWords(); track w.id) {
                   <tr>
-                    <td><strong style="font-family:var(--font-display)">{{ w.word_ghomala }}</strong></td>
-                    <td class="text-muted">{{ w.words_french?.join(', ') | slice:0:30 }}</td>
-                    <td class="text-muted">{{ w.words_english?.join(', ') | slice:0:30 }}</td>
+                    <td><strong style="font-family:var(--font-display)">{{ w.ghomala }}</strong></td>
+                    <td class="text-muted">{{ w.french?.join(', ') | slice:0:30 }}</td>
+                    <td class="text-muted">{{ w.english?.join(', ') | slice:0:30 }}</td>
                     <td>
                       @for (c of (w.class_gram || []); track c) {
                         <span class="badge badge-info" style="margin-right:2px">{{ c }}</span>

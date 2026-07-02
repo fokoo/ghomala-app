@@ -15,13 +15,7 @@ import { Word } from '../../shared/models';
       <div>
         @if (word()) {
           <h1 style="font-family:var(--font-display);font-size:2rem">
-            {{ word()!.word_ghomala }}
-            @if (word()!.tone_pattern_ghomala) {
-              <span style="font-family:var(--font-mono);font-size:1rem;
-                           color:var(--amber);margin-left:0.75rem">
-                [{{ word()!.tone_pattern_ghomala }}]
-              </span>
-            }
+            {{ word()!.ghomala }}
           </h1>
           <div style="display:flex;gap:0.5rem;flex-wrap:wrap;margin-top:0.5rem">
             @for (c of (word()!.class_gram ?? []); track c) {
@@ -70,8 +64,8 @@ import { Word } from '../../shared/models';
                 <div>
                   <div style="font-size:0.7rem;text-transform:uppercase;letter-spacing:0.1em;
                                color:var(--text-muted);margin-bottom:0.5rem">French</div>
-                  @if (word()!.words_french?.length) {
-                    @for (w of word()!.words_french!; track w) {
+                  @if (word()!.french?.length) {
+                    @for (w of word()!.french!; track w) {
                       <div style="font-size:1rem;margin-bottom:0.25rem">{{ w }}</div>
                     }
                   } @else {
@@ -81,8 +75,8 @@ import { Word } from '../../shared/models';
                 <div>
                   <div style="font-size:0.7rem;text-transform:uppercase;letter-spacing:0.1em;
                                color:var(--text-muted);margin-bottom:0.5rem">English</div>
-                  @if (word()!.words_english?.length) {
-                    @for (w of word()!.words_english!; track w) {
+                  @if (word()!.english?.length) {
+                    @for (w of word()!.english!; track w) {
                       <div style="font-size:1rem;margin-bottom:0.25rem">{{ w }}</div>
                     }
                   } @else {
@@ -91,57 +85,6 @@ import { Word } from '../../shared/models';
                 </div>
               </div>
             </div>
-
-            <!-- Examples -->
-            @if (hasExamples()) {
-              <div class="card" style="margin-bottom:1.5rem">
-                <div class="card-title">Examples</div>
-                @for (i of exampleIndices(); track i) {
-                  <div style="padding:0.875rem 0;border-bottom:1px solid var(--border);
-                               display:grid;grid-template-columns:1fr 1fr 1fr;gap:1rem">
-                    <div>
-                      <div class="text-xs text-muted" style="margin-bottom:4px">Ghomala'</div>
-                      <div style="font-family:var(--font-display)">
-                        {{ word()!.examples_ghomala?.[i] ?? '—' }}
-                      </div>
-                    </div>
-                    <div>
-                      <div class="text-xs text-muted" style="margin-bottom:4px">French</div>
-                      <div>{{ word()!.examples_french?.[i] ?? '—' }}</div>
-                    </div>
-                    <div>
-                      <div class="text-xs text-muted" style="margin-bottom:4px">English</div>
-                      <div class="text-muted">{{ word()!.examples_english?.[i] ?? '—' }}</div>
-                    </div>
-                  </div>
-                }
-              </div>
-            }
-
-            <!-- Synonyms & Antonyms -->
-            @if (word()!.synonyms?.length || word()!.antonyms?.length) {
-              <div class="card" style="margin-bottom:1.5rem">
-                <div class="card-title">Relations</div>
-                <div style="display:grid;grid-template-columns:1fr 1fr;gap:1.5rem">
-                  <div>
-                    <div class="text-xs text-muted" style="margin-bottom:0.5rem;
-                         text-transform:uppercase;letter-spacing:0.1em">Synonyms</div>
-                    @for (s of (word()!.synonyms ?? []); track s) {
-                      <span class="tag" style="margin-right:4px;margin-bottom:4px">{{ s }}</span>
-                    }
-                    @if (!word()!.synonyms?.length) { <span class="text-muted text-sm">—</span> }
-                  </div>
-                  <div>
-                    <div class="text-xs text-muted" style="margin-bottom:0.5rem;
-                         text-transform:uppercase;letter-spacing:0.1em">Antonyms</div>
-                    @for (a of (word()!.antonyms ?? []); track a) {
-                      <span class="tag" style="margin-right:4px;margin-bottom:4px">{{ a }}</span>
-                    }
-                    @if (!word()!.antonyms?.length) { <span class="text-muted text-sm">—</span> }
-                  </div>
-                </div>
-              </div>
-            }
           </div>
 
           <!-- Right column -->
@@ -159,37 +102,10 @@ import { Word } from '../../shared/models';
               }
             </div>
 
-            <!-- Image -->
-            @if (word()!.image_url) {
-              <div class="card" style="margin-bottom:1rem">
-                <div class="card-title">Image</div>
-                <img [src]="word()!.image_url" [alt]="word()!.word_ghomala"
-                     style="width:100%;border-radius:var(--radius);border:1px solid var(--border)">
-              </div>
-            }
-
             <!-- Metadata -->
             <div class="card">
               <div class="card-title">Details</div>
               <dl style="display:grid;gap:0.625rem">
-                @if (word()!.plural_ghomala) {
-                  <div>
-                    <dt class="text-xs text-muted">Plural</dt>
-                    <dd style="font-family:var(--font-display)">{{ word()!.plural_ghomala }}</dd>
-                  </div>
-                }
-                @if (word()!.variants_ghomala) {
-                  <div>
-                    <dt class="text-xs text-muted">Variants</dt>
-                    <dd>{{ word()!.variants_ghomala }}</dd>
-                  </div>
-                }
-                @if (word()!.others_form_ghomala?.length) {
-                  <div>
-                    <dt class="text-xs text-muted">Other Forms</dt>
-                    <dd>{{ word()!.others_form_ghomala!.join(', ') }}</dd>
-                  </div>
-                }
                 @if (word()!.author) {
                   <div>
                     <dt class="text-xs text-muted">Contributor</dt>
@@ -232,27 +148,12 @@ export class WordDetailComponent implements OnInit {
     const id = this.route.snapshot.paramMap.get('id');
     if (!id) { this.loading.set(false); return; }
     try {
-      this.word.set(await this.wordSvc.getWordById(id));
+      this.word.set(await this.wordSvc.getWord(id));
     } catch (e: any) {
       this.toast.error('Could not load word: ' + e.message);
     } finally {
       this.loading.set(false);
     }
-  }
-
-  hasExamples(): boolean {
-    const w = this.word();
-    return !!(w?.examples_ghomala?.length || w?.examples_french?.length || w?.examples_english?.length);
-  }
-
-  exampleIndices(): number[] {
-    const w = this.word();
-    const len = Math.max(
-      w?.examples_ghomala?.length ?? 0,
-      w?.examples_french?.length  ?? 0,
-      w?.examples_english?.length ?? 0,
-    );
-    return Array.from({ length: len }, (_, i) => i);
   }
 
   playAudio() {

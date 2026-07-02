@@ -40,16 +40,16 @@ export interface ImportConflict { incoming: Partial<Word>; existing: Word; }
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:.75rem;margin-bottom:.875rem">
             <div class="wbox">
               <div class="wlabel">Existing (in DB)</div>
-              <div class="wword">{{ conflict.existing.word_ghomala }}</div>
-              <div class="wmeta">{{ conflict.existing.words_french?.join(', ') }}</div>
+              <div class="wword">{{ conflict.existing.ghomala }}</div>
+              <div class="wmeta">{{ conflict.existing.french?.join(', ') }}</div>
               <div class="wmeta" style="font-size:.68rem;color:var(--text-muted);margin-top:4px">
                 id_ghom: {{ conflict.existing.id_ghom ?? '—' }}
               </div>
             </div>
             <div class="wbox" style="border-color:var(--amber)">
               <div class="wlabel">Incoming (from import)</div>
-              <div class="wword">{{ conflict.incoming.word_ghomala }}</div>
-              <div class="wmeta">{{ conflict.incoming.words_french?.join(', ') }}</div>
+              <div class="wword">{{ conflict.incoming.ghomala }}</div>
+              <div class="wmeta">{{ conflict.incoming.french?.join(', ') }}</div>
               <div class="wmeta" style="font-size:.68rem;color:var(--text-muted);margin-top:4px">
                 audio: {{ conflict.incoming.audio_ghomala ? '✓' : '—' }}
               </div>

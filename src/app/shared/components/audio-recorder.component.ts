@@ -152,7 +152,9 @@ export class AudioRecorderComponent implements OnDestroy {
     }
 
     // Pick best supported format
-    const mimeType = ['audio/webm;codecs=opus', 'audio/webm', 'audio/ogg', 'audio/mp4']
+    // Prefer audio/mp4 (m4a) — works on iOS/Android/Chrome/Edge
+    // Fall back to audio/webm for Firefox which doesn't support mp4 recording
+    const mimeType = ['audio/mp4', 'audio/mp4;codecs=mp4a', 'audio/webm;codecs=opus', 'audio/webm']
       .find(t => MediaRecorder.isTypeSupported(t)) ?? '';
 
     this.chunks = [];
@@ -180,8 +182,8 @@ export class AudioRecorderComponent implements OnDestroy {
   }
 
   private onStop() {
-    const mimeType = this.mediaRecorder?.mimeType ?? 'audio/webm';
-    this.blob = new Blob(this.chunks, { type: mimeType });
+    const recMime = this.mediaRecorder?.mimeType ?? 'audio/webm';
+    this.blob = new Blob(this.chunks, { type: recMime });
     const url = URL.createObjectURL(this.blob);
     if (this.blobUrl()) URL.revokeObjectURL(this.blobUrl()!);
     this.blobUrl.set(url);
@@ -192,7 +194,7 @@ export class AudioRecorderComponent implements OnDestroy {
     if (!this.blob) return;
     const ext  = this.blob.type.includes('ogg') ? 'ogg'
                : this.blob.type.includes('mp4') ? 'mp4' : 'webm';
-    const file = new File([this.blob], `recording.${ext}`, { type: this.blob.type });
+    const file = new File([this.blob], 'recording.m4a', { type: this.blob.type }); // always .m4a → iOS-safe
     this.recorded.emit(file);
     this.state.set('idle');
   }

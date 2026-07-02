@@ -77,10 +77,10 @@ import { Word, SearchLanguage } from '../../shared/models';
             @for (w of searchResults(); track w.id) {
               <div class="search-result-item">
                 <a [routerLink]="['/words', w.id]" style="flex:1;min-width:0;text-decoration:none">
-                  <div class="search-result-word">{{ w.word_ghomala }}</div>
+                  <div class="search-result-word">{{ w.ghomala }}</div>
                   <div class="search-result-meta truncate">
-                    {{ w.words_french?.join(', ') }}
-                    @if (w.words_english?.length) { · {{ w.words_english?.join(', ') }} }
+                    {{ w.french?.join(', ') }}
+                    @if (w.english?.length) { · {{ w.english?.join(', ') }} }
                   </div>
                 </a>
                 <div class="flex gap-2 items-center" style="flex-shrink:0">
@@ -123,7 +123,6 @@ import { Word, SearchLanguage } from '../../shared/models';
               <thead>
                 <tr>
                   <th>Ghomala'</th>
-                  <th>Tone</th>
                   <th>French</th>
                   <th>English</th>
                   <th>Class</th>
@@ -143,21 +142,11 @@ import { Word, SearchLanguage } from '../../shared/models';
                                 transition:color 0.15s"
                          (mouseover)="$any($event.target).style.color='var(--amber)'"
                          (mouseout)="$any($event.target).style.color='var(--text-primary)'">
-                        {{ w.word_ghomala }}
+                        {{ w.ghomala }}
                       </a>
-                      @if (w.plural_ghomala) {
-                        <div class="text-xs text-muted">pl: {{ w.plural_ghomala }}</div>
-                      }
                     </td>
-                    <td>
-                      @if (w.tone_pattern_ghomala) {
-                        <code style="font-size:0.75rem;color:var(--amber)">
-                          {{ w.tone_pattern_ghomala }}
-                        </code>
-                      } @else { <span class="text-muted">—</span> }
-                    </td>
-                    <td class="text-sm">{{ w.words_french?.join(', ') | slice:0:40 }}</td>
-                    <td class="text-sm text-muted">{{ w.words_english?.join(', ') | slice:0:40 }}</td>
+                    <td class="text-sm">{{ w.french?.join(', ') | slice:0:40 }}</td>
+                    <td class="text-sm text-muted">{{ w.english?.join(', ') | slice:0:40 }}</td>
                     <td>
                       @for (c of (w.class_gram ?? []); track c) {
                         <span class="badge badge-info" style="margin:1px">{{ c }}</span>
@@ -257,7 +246,7 @@ export class WordListComponent implements OnInit {
   showDeleteConfirm = signal(false);
   wordToDelete      = signal<Word | null>(null);
   deleteMessage     = computed(() =>
-    `Delete "${this.wordToDelete()?.word_ghomala ?? ''}"? This cannot be undone.`
+    `Delete "${this.wordToDelete()?.ghomala ?? ''}"? This cannot be undone.`
   );
 
   searching  = computed(() => this.searchQuery.trim().length > 0);
@@ -345,7 +334,7 @@ export class WordListComponent implements OnInit {
     this.showDeleteConfirm.set(false);
     try {
       await this.wordSvc.deleteWord(w.id!);
-      this.toast.success(`"${w.word_ghomala}" deleted`);
+      this.toast.success(`"${w.ghomala}" deleted`);
       this.wordToDelete.set(null);
       await this.loadWords();
     } catch (e: any) {

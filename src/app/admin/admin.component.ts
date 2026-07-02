@@ -279,10 +279,10 @@ type Tab = 'stats' | 'users' | 'filter';
                 @for (w of filteredWords(); track w['id']) {
                   <tr>
                     <td style="font-family:var(--font-display);font-weight:600">
-                      {{ w['word_ghomala'] }}
+                      {{ w['ghomala'] }}
                     </td>
                     <td class="text-sm text-muted">
-                      {{ w['words_french']?.join(', ') | slice:0:30 }}
+                      {{ w['french']?.join(', ') | slice:0:30 }}
                     </td>
                     <td class="text-sm text-muted">{{ w['author'] || '—' }}</td>
                     <td>
@@ -456,13 +456,13 @@ export class AdminComponent implements OnInit {
     try {
       let q = this.supa.client
         .from('words')
-        .select('id, word_ghomala, words_french, author, validated_bool, audio_ghomala')
+        .select('id, ghomala, french, author, validated_bool, audio_ghomala')
         .limit(200);
       if (this.fValidated !== '') q = q.eq('validated_bool', this.fValidated === 'true');
       if (this.fAudio === 'true')  q = q.not('audio_ghomala', 'is', null).neq('audio_ghomala', '');
       if (this.fAudio === 'false') q = q.or('audio_ghomala.is.null,audio_ghomala.eq.');
       if (this.fAuthor) q = q.ilike('author', `%${this.fAuthor}%`);
-      q = q.order('word_ghomala');
+      q = q.order('ghomala');
       const { data } = await q;
       this.filteredWords.set(data ?? []);
     } finally {
@@ -478,7 +478,7 @@ export class AdminComponent implements OnInit {
       this.filteredWords.update(ws =>
         ws.map(w => w.id === word.id ? { ...w, validated_bool: next } : w)
       );
-      this.toast.success(next ? `"${word.word_ghomala}" validated` : `"${word.word_ghomala}" set to pending`);
+      this.toast.success(next ? `"${word.ghomala}" validated` : `"${word.ghomala}" set to pending`);
     } catch (e: any) {
       this.toast.error('Update failed: ' + e.message);
     }

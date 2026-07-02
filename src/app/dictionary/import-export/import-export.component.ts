@@ -12,6 +12,7 @@ import {
   ImportConflict,
   ConflictChoice,
 } from '../../shared/components/import-conflict-modal.component';
+import { RichWordInput } from '../../shared/services/word-expander';
 import { Word } from '../../shared/models';
 
 interface DupGroup {
@@ -88,10 +89,10 @@ interface DupGroup {
                 <div class="text-sm">
                   <strong style="color:var(--amber)">{{ preview().length }}</strong> words ready
                 </div>
-                @for (w of preview().slice(0,3); track w.word_ghomala) {
+                @for (w of preview().slice(0,3); track w.ghomala) {
                   <div class="text-xs text-muted" style="margin-top:3px">
-                    · {{ w.word_ghomala }}
-                    @if (w.words_french?.length) { — {{ w.words_french![0] }} }
+                    · {{ w.ghomala }}
+                    @if (w.french?.length) { — {{ w.french![0] }} }
                   </div>
                 }
                 @if (preview().length > 3) {
@@ -192,10 +193,10 @@ interface DupGroup {
                   <strong style="color:var(--amber)">{{ sheetsPreview().length }}</strong>
                   words fetched
                 </div>
-                @for (w of sheetsPreview().slice(0,4); track w.word_ghomala) {
+                @for (w of sheetsPreview().slice(0,4); track w.ghomala) {
                   <div class="text-xs text-muted" style="margin-top:3px">
-                    · {{ w.word_ghomala }}
-                    @if (w.words_french?.length) { — {{ w.words_french![0] }} }
+                    · {{ w.ghomala }}
+                    @if (w.french?.length) { — {{ w.french![0] }} }
                   </div>
                 }
               </div>
@@ -302,10 +303,10 @@ interface DupGroup {
                       <div style="flex:1;min-width:0">
                         <div style="font-family:var(--font-display);font-weight:600;
                                     font-size:.9rem">
-                          {{ w.word_ghomala }}
+                          {{ w.ghomala }}
                         </div>
                         <div class="text-xs text-muted">
-                          @if (w.words_french?.length) { FR: {{ w.words_french!.join(', ') }} }
+                          @if (w.french?.length) { FR: {{ w.french!.join(', ') }} }
                           @if (w.audio_ghomala) { · 🔊 }
                           @if (w.validated_bool) { · ✓ }
                         </div>
@@ -359,7 +360,7 @@ export class ImportExportComponent {
   // JSON import
   dragOver       = signal(false);
   importFile     = signal<File | null>(null);
-  preview        = signal<Partial<Word>[]>([]);
+  preview        = signal<RichWordInput[]>([]);
   parseError     = signal('');
   importResult   = signal<{
     inserted: number; replaced: number; merged: number; skipped: number; errors: any[];
@@ -381,7 +382,7 @@ export class ImportExportComponent {
   wordsSheetUrl      = '';
   sheetsLoading      = signal(false);
   sheetsError        = signal('');
-  sheetsPreview      = signal<Partial<Word>[]>([]);
+  sheetsPreview      = signal<RichWordInput[]>([]);
   sheetsImporting    = signal(false);
   sheetsImportResult = signal<{
     inserted: number; replaced: number; merged: number; skipped: number; errors: any[];
@@ -450,9 +451,11 @@ export class ImportExportComponent {
         const raw  = JSON.parse(ev.target?.result as string);
         const rows = Array.isArray(raw) ? raw : [raw];
         if (!rows.length) { this.parseError.set('File is empty'); return; }
-        const words = rows.map(r => this.sheetsSvc.mapWordRow(r));
-        if (words.filter(w => !w.word_ghomala).length) {
-          this.parseError.set('Some records are missing word_ghomala');
+        const words = rows.map(r => this.sheetsSvc.mapWordRow(r))
+          .filter(w => !!w.ghomala);
+        if (!words.length) {
+          this.parseError.set('No records with a "word" or "ghomala" field found');
+          return;
         }
         this.preview.set(words);
       } catch { this.parseError.set('Invalid JSON'); }
@@ -514,13 +517,13 @@ export class ImportExportComponent {
     this.sheetsPreview.set([]);
     this.sheetsImportResult.set(null);
     try {
-      const words = await this.sheetsSvc.fetchWords(this.wordsSheetUrl.trim());
-      if (!words.length) {
+      const inputs = await this.sheetsSvc.fetchWords(this.wordsSheetUrl.trim());
+      if (!inputs.length) {
         this.sheetsError.set('No words found — check the URL.');
         return;
       }
-      this.sheetsPreview.set(words);
-      this.toast.success(`Fetched ${words.length} words`);
+      this.sheetsPreview.set(inputs);
+      this.toast.success(`Fetched ${inputs.length} words`);
     } catch (e: any) {
       this.sheetsError.set(e.message.includes('Failed to fetch')
         ? 'Could not reach the sheet. Make sure it is published as CSV.'
@@ -572,7 +575,7 @@ export class ImportExportComponent {
     try {
       const { data } = await this.supa.client
         .from('words')
-        .select('id, id_ghom, word_ghomala, words_french, audio_ghomala, validated_bool')
+        .select('id, id_ghom, ghomala, french, audio_ghomala, validated_bool')
         .not('id_ghom', 'is', null)
         .order('id_ghom');
 
@@ -601,7 +604,7 @@ export class ImportExportComponent {
       grp.resolved = true;
       this.dupGroups.update(g => [...g]);
       this.dupCount.update(n => n - 1);
-      this.toast.success(`Kept "${keep.word_ghomala}"`);
+      this.toast.success(`Kept "${keep.ghomala}"`);
     } catch (e: any) { this.toast.error(e.message); }
   }
 
@@ -614,7 +617,7 @@ export class ImportExportComponent {
         this.dupCount.update(n => n - 1);
       }
       this.dupGroups.update(g => [...g]);
-      this.toast.success(`Deleted "${word.word_ghomala}"`);
+      this.toast.success(`Deleted "${word.ghomala}"`);
     } catch (e: any) { this.toast.error(e.message); }
   }
 
@@ -624,15 +627,13 @@ export class ImportExportComponent {
       Array.from(new Set([...(a ?? []), ...(b ?? [])])).filter(Boolean);
     try {
       const m = rest.reduce((acc, w) => ({
-        words_french:  uniq(acc.words_french  ?? [], w.words_french  ?? []),
-        words_english: uniq(acc.words_english ?? [], w.words_english ?? []),
-        synonyms:      uniq(acc.synonyms      ?? [], w.synonyms      ?? []),
+        french:        uniq(acc.french        ?? [], w.french        ?? []),
+        english:       uniq(acc.english       ?? [], w.english       ?? []),
         class_gram:    uniq(acc.class_gram    ?? [], w.class_gram    ?? []),
         audio_ghomala: acc.audio_ghomala || w.audio_ghomala,
       }), {
-        words_french:  first.words_french  ?? [],
-        words_english: first.words_english ?? [],
-        synonyms:      first.synonyms      ?? [],
+        french:        first.french        ?? [],
+        english:       first.english       ?? [],
         class_gram:    first.class_gram    ?? [],
         audio_ghomala: first.audio_ghomala,
       } as any);
@@ -644,7 +645,7 @@ export class ImportExportComponent {
       grp.resolved = true;
       this.dupGroups.update(g => [...g]);
       this.dupCount.update(n => n - 1);
-      this.toast.success(`Merged ${grp.words.length} entries into "${first.word_ghomala}"`);
+      this.toast.success(`Merged ${grp.words.length} entries into "${first.ghomala}"`);
     } catch (e: any) { this.toast.error(e.message); }
   }
 

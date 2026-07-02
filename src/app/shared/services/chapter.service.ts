@@ -1,16 +1,32 @@
 import { Injectable } from '@angular/core';
 import { SupabaseService } from './supabase.service';
 import { Chapter } from '../models';
+import {
+  initializeApp, getApps, FirebaseApp,
+} from 'firebase/app';
+import {
+  getFirestore, Firestore, collection, doc,
+  getDocs, setDoc, deleteDoc, query, orderBy,
+} from 'firebase/firestore';
+import { environment } from '../../../environments/environment';
 
 @Injectable({ providedIn: 'root' })
 export class ChapterService {
 
-  constructor(private supa: SupabaseService) {}
+  private fb:  FirebaseApp;
+  private db:  Firestore;
+  private readonly COL = 'chapters';
+
+  constructor(private supa: SupabaseService) {
+    this.fb = getApps().length ? getApps()[0] : initializeApp(environment.firebase);
+    this.db = getFirestore(this.fb);
+  }
+
+  // ── Read (Supabase — admin platform source of truth) ─────────
 
   async getChapters(): Promise<Chapter[]> {
     const { data, error } = await this.supa.client
-      .from('chapters')
-      .select('*')
+      .from('chapters').select('*')
       .order('chapter_number', { ascending: true, nullsFirst: false });
     if (error) throw error;
     return (data ?? []).map(this.hydrate);
@@ -18,39 +34,55 @@ export class ChapterService {
 
   async getChapter(id: string): Promise<Chapter | null> {
     const { data, error } = await this.supa.client
-      .from('chapters')
-      .select('*')
-      .eq('id', id)
-      .maybeSingle();
+      .from('chapters').select('*').eq('id', id).maybeSingle();
     if (error) throw error;
     return data ? this.hydrate(data) : null;
   }
 
+  // ── Write (Supabase + Firestore in sync) ──────────────────────
+
   async saveChapter(chapter: Chapter): Promise<Chapter> {
-    console.log('Saving chapter to database', chapter);
     const row = this.sanitise(chapter);
-    console.log('Sanitised chapter data', row);
+
+    // 1. Save to Supabase
     const { data, error } = await this.supa.client
-      .from('chapters')
-      .upsert(row, { onConflict: 'id' })
-      .select()
-      .single();
+      .from('chapters').upsert(row, { onConflict: 'id' }).select().single();
     if (error) throw error;
-    console.log('Chapter saved successfully', data);
-    return this.hydrate(data);
+    const saved = this.hydrate(data);
+
+    // 2. Mirror to Firestore (non-fatal — log error but don't throw)
+    try {
+      const { id, ...rest } = row;
+      await setDoc(doc(collection(this.db, this.COL), id), {
+        ...rest,
+        updated_at: new Date().toISOString(),
+      });
+    } catch (fbErr: any) {
+      console.warn('[ChapterService] Firestore sync failed:', fbErr.message);
+    }
+
+    return saved;
   }
 
   async deleteChapter(id: string): Promise<void> {
+    // 1. Delete from Supabase
     const { error } = await this.supa.client
-      .from('chapters')
-      .delete()
-      .eq('id', id);
+      .from('chapters').delete().eq('id', id);
     if (error) throw error;
+
+    // 2. Delete from Firestore (non-fatal)
+    try {
+      await deleteDoc(doc(collection(this.db, this.COL), id));
+    } catch (fbErr: any) {
+      console.warn('[ChapterService] Firestore delete failed:', fbErr.message);
+    }
   }
 
   totalLessons(chapters: Chapter[]): number {
     return chapters.reduce((s, ch) => s + (ch.lessons?.length ?? 0), 0);
   }
+
+  // ── Helpers ───────────────────────────────────────────────────
 
   private hydrate(row: any): Chapter {
     return {
@@ -69,20 +101,17 @@ export class ChapterService {
   }
 
   private sanitise(ch: Chapter): any {
-    const out: any = {
+    return {
       id:             ch.id,
+      chapter_number: ch.chapter_number ?? null,
       label_gh:       ch.label_gh  || null,
       label_fr:       ch.label_fr  || null,
       label_en:       ch.label_en  || null,
-      lessons:        ch.lessons   ?? [],
-      chapter_number: ch.chapter_number ?? null,
       level:          ch.level     || null,
       author:         ch.author    || null,
       description:    ch.description || null,
+      lessons:        ch.lessons   ?? [],
       updated_at:     new Date().toISOString(),
     };
-    // Remove undefined keys
-    Object.keys(out).forEach(k => out[k] === undefined && delete out[k]);
-    return out;
   }
 }
