@@ -187,9 +187,13 @@ export class WordService {
 
     for (const row of rows) {
       try {
-        const { data: existing } = await this.supa.client
-          .from('words').select('*')
-          .eq('id_ghom', row.id_ghom!).maybeSingle();
+        // Run every DB call outside Angular zone — prevents Zone.js fetch
+        // interception from causing the await to hang indefinitely
+        const { data: existing } = await this.zone.runOutsideAngular(() =>
+          this.supa.client
+            .from('words').select('*')
+            .eq('id_ghom', row.id_ghom!).maybeSingle()
+        );
 
         if (existing) {
           const choice = onConflict
@@ -200,23 +204,29 @@ export class WordService {
 
           if (choice === 'skip') { skipped++; }
           else if (choice === 'replace') {
-            const { error } = await this.supa.client
-              .from('words').update(this.sanitise(row)).eq('id', existing.id);
+            const { error } = await this.zone.runOutsideAngular(() =>
+              this.supa.client
+                .from('words').update(this.sanitise(row)).eq('id', existing.id)
+            );
             if (error) throw error;
             replaced++;
           } else if (choice === 'merge') {
             const uniq = (a: string[], b: string[]) =>
               Array.from(new Set([...(a ?? []), ...(b ?? [])])).filter(Boolean);
-            const { error } = await this.supa.client.from('words').update({
-              french:  uniq(existing.french  ?? [], (row as any).french  ?? []) || null,
-              english: uniq(existing.english ?? [], (row as any).english ?? []) || null,
-              audio_ghomala: existing.audio_ghomala || (row as any).audio_ghomala || null,
-            }).eq('id', existing.id);
+            const { error } = await this.zone.runOutsideAngular(() =>
+              this.supa.client.from('words').update({
+                french:  uniq(existing.french  ?? [], (row as any).french  ?? []) || null,
+                english: uniq(existing.english ?? [], (row as any).english ?? []) || null,
+                audio_ghomala: existing.audio_ghomala || (row as any).audio_ghomala || null,
+              }).eq('id', existing.id)
+            );
             if (error) throw error;
             merged++;
           }
         } else {
-          const { error } = await this.supa.client.from('words').insert(this.sanitise(row));
+          const { error } = await this.zone.runOutsideAngular(() =>
+            this.supa.client.from('words').insert(this.sanitise(row))
+          );
           if (error) throw error;
           inserted++;
         }
@@ -226,7 +236,8 @@ export class WordService {
       }
 
       done++;
-      onProgress?.(done);
+      // Re-enter zone for UI update so Angular detects progress signal change
+      this.zone.run(() => onProgress?.(done));
     }
 
     return { inserted, replaced, merged, skipped, errors };

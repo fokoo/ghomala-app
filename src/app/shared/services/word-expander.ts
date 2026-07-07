@@ -1,3 +1,4 @@
+
 /**
  * word-expander.ts
  * Transforms a rich record into flat Word rows.
@@ -80,6 +81,8 @@ function normalizeGhomalaForID(text: string | undefined): string {
     .replace(/ɑ(?![\u0300-\u036f])/g, "aə")
 
     .replace(/ă/g, "ǎ")                  // Caron correction: U+0103 → U+01CE
+    // Caron correction: o with breve (Ŏ) → o with caron (Ǒ)
+    .replace(/ŏ/g, "ǒ")
     .replace(/[ɨɩı]/g, 'i')              // Barred I, Iota, Dotless I → i
 
     // 3. Unify Glottal Stops / Apostrophes
@@ -94,7 +97,6 @@ function normalizeGhomalaForID(text: string | undefined): string {
     .replace(WS, ' ')
     .trim();
 }
-
 
 /** Simple base-62 hash used as id_ghom */
 export function generateIdGhom(ghomala: string): string {
@@ -156,6 +158,11 @@ export interface RichWordInput {
 export function expandWord(input: RichWordInput): Partial<Word>[] {
   const rows = new Map<string, Partial<Word>>(); // id_ghom → row
 
+  const uniq = (a?: string[], b?: string[]): string[] | undefined => {
+    const merged = Array.from(new Set([...(a ?? []), ...(b ?? [])])).filter(Boolean);
+    return merged.length ? merged : undefined;
+  };
+
   const addRow = (
     ghomala: string,
     french?: string[],
@@ -166,7 +173,17 @@ export function expandWord(input: RichWordInput): Partial<Word>[] {
     const clean = ghomala.trim();
     if (!clean) return;
     const id_ghom = generateIdGhom(clean);
-    if (rows.has(id_ghom)) return; // already added
+
+    if (rows.has(id_ghom)) {
+      // Already exists — merge translations if the new call has more info
+      if (french?.length || english?.length) {
+        const existing = rows.get(id_ghom)!;
+        existing.french  = uniq(existing.french,  french);
+        existing.english = uniq(existing.english, english);
+      }
+      return;
+    }
+
     rows.set(id_ghom, {
       id_ghom,
       ghomala: clean,
@@ -177,7 +194,7 @@ export function expandWord(input: RichWordInput): Partial<Word>[] {
       validated_bool: false,
     });
 
-    // Also add each individual word from this expression
+    // Also add each individual word from this expression (no translations)
     for (const w of splitWords(clean)) {
       if (!w) continue;
       const wId = generateIdGhom(w);
@@ -185,8 +202,6 @@ export function expandWord(input: RichWordInput): Partial<Word>[] {
       rows.set(wId, {
         id_ghom: wId,
         ghomala: w,
-        french:  undefined,
-        english: undefined,
         validated_bool: false,
         author: author ?? undefined,
       });
@@ -219,10 +234,10 @@ export function expandWord(input: RichWordInput): Partial<Word>[] {
     }
   }
 
-  // 5. Other forms (no french/english)
+  // 5. Other forms — inherit french/english (they are alternate forms of the same word)
   for (const f of input.other_forms ?? []) {
     for (const part of f.split(',').map(x => x.trim()).filter(Boolean)) {
-      addRow(part);
+      addRow(part, french, english, class_gram, author);
     }
   }
 
