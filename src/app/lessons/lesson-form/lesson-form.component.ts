@@ -1,4 +1,4 @@
-import { Component, OnInit, OnDestroy, signal, ViewChildren, QueryList, ElementRef, AfterViewInit } from '@angular/core';
+import { Component, OnInit, OnDestroy, signal, ViewChildren, QueryList, ElementRef, AfterViewInit, NgZone } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { Router, ActivatedRoute } from '@angular/router';
@@ -432,6 +432,7 @@ export class LessonFormComponent implements OnInit, OnDestroy {
   constructor(
     private chapterSvc: ChapterService,
     private supa:       SupabaseService,
+    private zone:       NgZone,
     public  auth:       AuthService,
     private toast:      ToastService,
     private router:     Router,
@@ -610,9 +611,9 @@ export class LessonFormComponent implements OnInit, OnDestroy {
     try {
       const ext  = file.name.split('.').pop() ?? 'webm';
       const path = `lesson-audio/${name}.${ext}`;
-      const { error } = await this.supa.storage
-        .from('word-media')
-        .upload(path, file, { upsert: true, contentType: file.type });
+      const { error } = await this.zone.runOutsideAngular(() =>
+        this.supa.storage.from('word-media').upload(path, file, { upsert: true, contentType: file.type })
+      );
       if (error) throw error;
       return this.supa.storage.from('word-media').getPublicUrl(path).data.publicUrl;
     } catch (e: any) {
@@ -634,7 +635,6 @@ export class LessonFormComponent implements OnInit, OnDestroy {
     }
     this.saving.set(true);
     try {
-      console.log('Saving chapter', this.chapter);
       await this.chapterSvc.saveChapter(this.chapter);
       this.clearDraft();
       this.toast.success(

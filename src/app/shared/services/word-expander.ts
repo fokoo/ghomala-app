@@ -1,4 +1,3 @@
-
 /**
  * word-expander.ts
  * Transforms a rich record into flat Word rows.

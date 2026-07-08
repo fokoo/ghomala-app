@@ -1,4 +1,4 @@
-import { Component, signal } from '@angular/core';
+import { Component, signal, NgZone } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
@@ -404,6 +404,7 @@ export class ImportExportComponent {
     private toast:     ToastService,
     public  auth:      AuthService,
     private supa:      SupabaseService,
+    private zone:      NgZone,
   ) {}
 
   // ── Conflict modal ────────────────────────────────────────────
@@ -573,11 +574,13 @@ export class ImportExportComponent {
     if (this.tab !== 'dedup') return;
     this.dupsLoading.set(true);
     try {
-      const { data } = await this.supa.client
-        .from('words')
-        .select('id, id_ghom, ghomala, french, audio_ghomala, validated_bool')
-        .not('id_ghom', 'is', null)
-        .order('id_ghom');
+      const { data } = await this.zone.runOutsideAngular(() =>
+        this.supa.client
+          .from('words')
+          .select('id, id_ghom, ghomala, french, audio_ghomala, validated_bool')
+          .not('id_ghom', 'is', null)
+          .order('id_ghom')
+      );
 
       const map = new Map<string, Word[]>();
       for (const w of (data ?? [])) {
@@ -599,7 +602,9 @@ export class ImportExportComponent {
   async keepOnly(grp: DupGroup, keep: Word) {
     try {
       for (const w of grp.words.filter(x => x.id !== keep.id)) {
-        await this.supa.client.from('words').delete().eq('id', w.id);
+        await this.zone.runOutsideAngular(() =>
+          this.supa.client.from('words').delete().eq('id', w.id)
+        );
       }
       grp.resolved = true;
       this.dupGroups.update(g => [...g]);
@@ -610,7 +615,9 @@ export class ImportExportComponent {
 
   async deleteWord(grp: DupGroup, word: Word) {
     try {
-      await this.supa.client.from('words').delete().eq('id', word.id);
+      await this.zone.runOutsideAngular(() =>
+        this.supa.client.from('words').delete().eq('id', word.id)
+      );
       grp.words = grp.words.filter(w => w.id !== word.id);
       if (grp.words.length <= 1) {
         grp.resolved = true;
@@ -638,9 +645,13 @@ export class ImportExportComponent {
         audio_ghomala: first.audio_ghomala,
       } as any);
 
-      await this.supa.client.from('words').update(m).eq('id', first.id);
+      await this.zone.runOutsideAngular(() =>
+        this.supa.client.from('words').update(m).eq('id', first.id)
+      );
       for (const w of rest) {
-        await this.supa.client.from('words').delete().eq('id', w.id);
+        await this.zone.runOutsideAngular(() =>
+          this.supa.client.from('words').delete().eq('id', w.id)
+        );
       }
       grp.resolved = true;
       this.dupGroups.update(g => [...g]);
@@ -652,7 +663,9 @@ export class ImportExportComponent {
   async deleteGroup(grp: DupGroup) {
     try {
       for (const w of grp.words) {
-        await this.supa.client.from('words').delete().eq('id', w.id);
+        await this.zone.runOutsideAngular(() =>
+          this.supa.client.from('words').delete().eq('id', w.id)
+        );
       }
       grp.resolved = true;
       this.dupGroups.update(g => [...g]);

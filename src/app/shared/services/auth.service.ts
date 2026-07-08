@@ -1,3 +1,4 @@
+
 import { Injectable, signal, NgZone } from '@angular/core';
 import { SupabaseService } from './supabase.service';
 import { Profile } from '../models';
@@ -32,7 +33,9 @@ export class AuthService {
 
   private async init(): Promise<void> {
     try {
-      const { data: { session } } = await this.supa.auth.getSession();
+      const { data: { session } } = await this.zone.runOutsideAngular(() =>
+        this.supa.auth.getSession()
+      );
       if (session?.user) {
         await this.loadProfile(session.user.id);
         this.startIdleTimer();
@@ -70,11 +73,13 @@ export class AuthService {
     try {
       // Use maybeSingle() — returns null instead of error when row not found.
       // This avoids masking real errors with PGRST116 noise.
-      const { data, error } = await this.supa.client
-        .from('profiles')
-        .select('id, email, role, full_name, created_at')
-        .eq('id', userId)
-        .maybeSingle();
+      const { data, error } = await this.zone.runOutsideAngular(() =>
+        this.supa.client
+          .from('profiles')
+          .select('id, email, role, full_name, created_at')
+          .eq('id', userId)
+          .maybeSingle()
+      );
 
       if (error) {
         console.warn('[auth] loadProfile error:', error.code, error.message);
@@ -94,11 +99,13 @@ export class AuthService {
         // Row doesn't exist yet (trigger may not have fired).
         // Wait briefly and retry once before giving up.
         await new Promise(r => setTimeout(r, 600));
-        const { data: retry } = await this.supa.client
-          .from('profiles')
-          .select('id, email, role, full_name, created_at')
-          .eq('id', userId)
-          .maybeSingle();
+        const { data: retry } = await this.zone.runOutsideAngular(() =>
+          this.supa.client
+            .from('profiles')
+            .select('id, email, role, full_name, created_at')
+            .eq('id', userId)
+            .maybeSingle()
+        );
 
         if (retry) {
           this.currentUser.set(retry as Profile);
@@ -157,17 +164,18 @@ export class AuthService {
   // ── Public API ───────────────────────────────────────────────
 
   async signIn(email: string, password: string) {
-    const { data, error } = await this.supa.auth.signInWithPassword({ email, password });
+    const { data, error } = await this.zone.runOutsideAngular(() =>
+      this.supa.auth.signInWithPassword({ email, password })
+    );
     if (error) throw error;
     if (data.user) await this.loadProfile(data.user.id);
     return data;
   }
 
   async signUp(email: string, password: string, fullName: string) {
-    const { data, error } = await this.supa.auth.signUp({
-      email, password,
-      options: { data: { full_name: fullName } },
-    });
+    const { data, error } = await this.zone.runOutsideAngular(() =>
+      this.supa.auth.signUp({ email, password, options: { data: { full_name: fullName } } })
+    );
     if (error) throw error;
     return data;
   }
@@ -175,7 +183,7 @@ export class AuthService {
   async signOut(): Promise<void> {
     this.stopIdleTimer();
     this.currentUser.set(null);
-    try { await this.supa.auth.signOut(); } catch { /* ignore */ }
+    try { await this.zone.runOutsideAngular(() => this.supa.auth.signOut()); } catch { /* ignore */ }
   }
 
   isAdmin():  boolean { return this.currentUser()?.role === 'admin'; }
@@ -185,16 +193,18 @@ export class AuthService {
   }
 
   async updateUserRole(userId: string, role: string): Promise<void> {
-    const { error } = await this.supa.client
-      .from('profiles').update({ role }).eq('id', userId);
+    const { error } = await this.zone.runOutsideAngular(() =>
+      this.supa.client.from('profiles').update({ role }).eq('id', userId)
+    );
     if (error) throw error;
   }
 
   async updateProfile(updates: Partial<Pick<Profile, 'full_name'>>): Promise<void> {
     const uid = this.currentUser()?.id;
     if (!uid) return;
-    const { error } = await this.supa.client
-      .from('profiles').update(updates).eq('id', uid);
+    const { error } = await this.zone.runOutsideAngular(() =>
+      this.supa.client.from('profiles').update(updates).eq('id', uid)
+    );
     if (error) throw error;
     this.currentUser.update(p => p ? { ...p, ...updates } : p);
   }

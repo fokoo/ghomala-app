@@ -192,8 +192,8 @@ export class AudioRecorderComponent implements OnDestroy {
 
   useRecording() {
     if (!this.blob) return;
-    const ext  = this.blob.type.includes('ogg') ? 'ogg'
-               : this.blob.type.includes('mp4') ? 'mp4' : 'webm';
+    //const ext  = this.blob.type.includes('ogg') ? 'ogg'
+    //           : this.blob.type.includes('mp4') ? 'mp4' : 'webm';
     const file = new File([this.blob], 'recording.m4a', { type: this.blob.type }); // always .m4a → iOS-safe
     this.recorded.emit(file);
     this.state.set('idle');

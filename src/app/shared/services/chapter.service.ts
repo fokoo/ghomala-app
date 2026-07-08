@@ -1,4 +1,5 @@
-import { Injectable } from '@angular/core';
+
+import { Injectable, NgZone } from '@angular/core';
 import { SupabaseService } from './supabase.service';
 import { Chapter } from '../models';
 import {
@@ -17,24 +18,27 @@ export class ChapterService {
   private db:  Firestore;
   private readonly COL = 'chapters';
 
-  constructor(private supa: SupabaseService) {
-    this.fb = getApps().length ? getApps()[0] : initializeApp(environment.firebase);
+  constructor(private supa: SupabaseService, private zone: NgZone) {
+    this.fb = getApps().length ? getApps()[0] : initializeApp(environment.firebaseConfig);
     this.db = getFirestore(this.fb);
   }
 
   // ── Read (Supabase — admin platform source of truth) ─────────
 
   async getChapters(): Promise<Chapter[]> {
-    const { data, error } = await this.supa.client
-      .from('chapters').select('*')
-      .order('chapter_number', { ascending: true, nullsFirst: false });
+    const { data, error } = await this.zone.runOutsideAngular(() =>
+      this.supa.client
+        .from('chapters').select('*')
+        .order('chapter_number', { ascending: true, nullsFirst: false })
+    );
     if (error) throw error;
     return (data ?? []).map(this.hydrate);
   }
 
   async getChapter(id: string): Promise<Chapter | null> {
-    const { data, error } = await this.supa.client
-      .from('chapters').select('*').eq('id', id).maybeSingle();
+    const { data, error } = await this.zone.runOutsideAngular(() =>
+      this.supa.client.from('chapters').select('*').eq('id', id).maybeSingle()
+    );
     if (error) throw error;
     return data ? this.hydrate(data) : null;
   }
@@ -45,8 +49,10 @@ export class ChapterService {
     const row = this.sanitise(chapter);
 
     // 1. Save to Supabase
-    const { data, error } = await this.supa.client
-      .from('chapters').upsert(row, { onConflict: 'id' }).select().single();
+    const { data, error } = await this.zone.runOutsideAngular(() =>
+      this.supa.client
+        .from('chapters').upsert(row, { onConflict: 'id' }).select().single()
+    );
     if (error) throw error;
     const saved = this.hydrate(data);
 
@@ -66,8 +72,9 @@ export class ChapterService {
 
   async deleteChapter(id: string): Promise<void> {
     // 1. Delete from Supabase
-    const { error } = await this.supa.client
-      .from('chapters').delete().eq('id', id);
+    const { error } = await this.zone.runOutsideAngular(() =>
+      this.supa.client.from('chapters').delete().eq('id', id)
+    );
     if (error) throw error;
 
     // 2. Delete from Firestore (non-fatal)

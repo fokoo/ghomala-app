@@ -1,4 +1,4 @@
-import { Component, signal } from '@angular/core';
+import { Component, NgZone, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { AuthService } from '../shared/services/auth.service';
@@ -106,6 +106,7 @@ export class ProfileComponent {
   constructor(
     public auth:    AuthService,
     private toast:  ToastService,
+    private zone: NgZone,
     private supa:   SupabaseService,
     private router: Router,
   ) {}
@@ -156,7 +157,9 @@ export class ProfileComponent {
     if (this.newPassword !== this.confirmPassword) { this.passwordError.set('Passwords do not match'); return; }
     this.changingPw.set(true);
     try {
-      const { error } = await this.supa.auth.updateUser({ password: this.newPassword });
+      const { error } = await this.zone.runOutsideAngular(() =>
+        this.supa.auth.updateUser({ password: this.newPassword })
+      );
       if (error) throw error;
       this.newPassword = '';
       this.confirmPassword = '';

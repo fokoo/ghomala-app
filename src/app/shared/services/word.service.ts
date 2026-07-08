@@ -1,3 +1,4 @@
+
 import { Injectable, NgZone } from '@angular/core';
 import { SupabaseService } from './supabase.service';
 import { Word } from '../models';
@@ -47,14 +48,15 @@ export class WordService {
     const limit  = filters?.limit  ?? 25;
     const offset = filters?.offset ?? 0;
     q = q.range(offset, offset + limit - 1).order('ghomala', { ascending: true });
-    const { data, error, count } = await q;
+    const { data, error, count } = await this.zone.runOutsideAngular(() => q);
     if (error) throw error;
     return { words: (data ?? []) as Word[], count: count ?? 0 };
   }
 
   async getWord(id: string): Promise<Word | null> {
-    const { data, error } = await this.supa.client
-      .from('words').select('*').eq('id', id).maybeSingle();
+    const { data, error } = await this.zone.runOutsideAngular(() =>
+      this.supa.client.from('words').select('*').eq('id', id).maybeSingle()
+    );
     if (error) throw error;
     return data as Word | null;
   }
@@ -65,21 +67,23 @@ export class WordService {
       .is('audio_ghomala', null)
       .order('ghomala', { ascending: true });
     if (excludeId) q = q.neq('id', excludeId);
-    const { data } = await q.limit(1).maybeSingle();
+    const { data } = await this.zone.runOutsideAngular(() => q.limit(1).maybeSingle());
     return (data as Word) ?? null;
   }
 
   async searchWords(query: string, language: SearchLanguage = 'all'): Promise<Word[]> {
     if (!query.trim()) return [];
     if (language === 'ghomala') {
-      const { data } = await this.supa.client
-        .from('words').select('*')
-        .ilike('ghomala', `%${query}%`).limit(50);
+      const { data } = await this.zone.runOutsideAngular(() =>
+        this.supa.client.from('words').select('*')
+          .ilike('ghomala', `%${query}%`).limit(50)
+      );
       return (data ?? []) as Word[];
     }
     // french, english, all → use RPC (searches arrays)
-    const { data } = await this.supa.client
-      .rpc('search_words_all', { search_term: query });
+    const { data } = await this.zone.runOutsideAngular(() =>
+      this.supa.client.rpc('search_words_all', { search_term: query })
+    );
     return (data ?? []) as Word[];
   }
 
@@ -126,7 +130,9 @@ export class WordService {
   }
 
   async deleteWord(id: string): Promise<void> {
-    const { error } = await this.supa.client.from('words').delete().eq('id', id);
+    const { error } = await this.zone.runOutsideAngular(() =>
+      this.supa.client.from('words').delete().eq('id', id)
+    );
     if (error) throw error;
   }
 

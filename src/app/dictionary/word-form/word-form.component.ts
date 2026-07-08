@@ -1,4 +1,3 @@
-
 import { Component, OnInit, signal, ElementRef, ViewChild } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
@@ -347,7 +346,9 @@ export class WordFormComponent implements OnInit {
       }
     }
 
-    if (mode === 'record-audio' || this.route.snapshot.url.some(s => s.path === 'record-audio')) {
+    if (mode === 'record-audio'
+        || this.route.snapshot.data['nextAudio'] === true
+        || this.route.snapshot.url.some(s => s.path === 'next-audio')) {
       this.isNextAudio.set(true);
       await this.loadNextWithoutAudio();
     } else {

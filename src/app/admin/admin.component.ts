@@ -1,4 +1,4 @@
-import { Component, OnInit, signal, computed } from '@angular/core';
+import { Component, NgZone, inject, OnInit, signal, computed } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
@@ -323,6 +323,7 @@ type Tab = 'stats' | 'users' | 'filter';
   `
 })
 export class AdminComponent implements OnInit {
+  private zone = inject(NgZone);
   tab = signal<Tab>('stats');
 
   // Stats
@@ -387,8 +388,9 @@ export class AdminComponent implements OnInit {
   }
 
   async loadAuthorBreakdown() {
-    const { data } = await this.supa.client
-      .from('words').select('author, validated_bool');
+    const { data } = await this.zone.runOutsideAngular(() =>
+      this.supa.client.from('words').select('author, validated_bool')
+    );
     if (!data) return;
     const map: Record<string, { count: number; validated: number }> = {};
     for (const row of data) {
@@ -418,8 +420,9 @@ export class AdminComponent implements OnInit {
   async loadUsers() {
     this.usersLoading.set(true);
     try {
-      const { data } = await this.supa.client
-        .from('profiles').select('*').order('created_at', { ascending: false });
+      const { data } = await this.zone.runOutsideAngular(() =>
+        this.supa.client.from('profiles').select('*').order('created_at', { ascending: false })
+      );
       this.users.set((data ?? []) as Profile[]);
       this.usersLoaded = true;
     } finally {
@@ -463,7 +466,7 @@ export class AdminComponent implements OnInit {
       if (this.fAudio === 'false') q = q.or('audio_ghomala.is.null,audio_ghomala.eq.');
       if (this.fAuthor) q = q.ilike('author', `%${this.fAuthor}%`);
       q = q.order('ghomala');
-      const { data } = await q;
+      const { data } = await this.zone.runOutsideAngular(() => q);
       this.filteredWords.set(data ?? []);
     } finally {
       this.filterLoading.set(false);
@@ -473,8 +476,9 @@ export class AdminComponent implements OnInit {
   async toggleValidated(word: any) {
     const next = !word.validated_bool;
     try {
-      await this.supa.client
-        .from('words').update({ validated_bool: next }).eq('id', word.id);
+      await this.zone.runOutsideAngular(() =>
+        this.supa.client.from('words').update({ validated_bool: next }).eq('id', word.id)
+      );
       this.filteredWords.update(ws =>
         ws.map(w => w.id === word.id ? { ...w, validated_bool: next } : w)
       );
