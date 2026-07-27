@@ -1,85 +1,81 @@
 import { Component, signal } from '@angular/core';
-import { FormsModule } from '@angular/forms';
-import { Router, RouterLink, ActivatedRoute } from '@angular/router';
 import { CommonModule } from '@angular/common';
+import { FormsModule } from '@angular/forms';
+import { Router, ActivatedRoute, RouterLink } from '@angular/router';
 import { AuthService } from '../../shared/services/auth.service';
 
 @Component({
   selector: 'app-login',
   standalone: true,
-  imports: [FormsModule, CommonModule, RouterLink],
+  imports: [CommonModule, FormsModule, RouterLink],
   template: `
     <div class="auth-page">
       <div class="auth-card">
         <div class="auth-logo">
-          <div class="auth-logo-text">Ghomala'</div>
-          <div class="auth-logo-sub">Dictionary Admin Platform</div>
+          <span style="font-family:var(--font-display);font-size:1.5rem;font-weight:700">
+            Ghomala' Admin
+          </span>
         </div>
+        <h1 class="auth-title">Sign in</h1>
 
-        <h2 style="font-size:1.25rem;margin-bottom:1.5rem;text-align:center;
-                   font-family:var(--font-display)">Welcome back</h2>
-
-        @if (error()) {
-          <div class="alert" [class]="isIdleMessage() ? 'alert-warning' : 'alert-error'"
-               style="margin-bottom:1rem">
-            <span>{{ isIdleMessage() ? '⏱' : '✕' }}</span>
-            <span>{{ error() }}</span>
+        @if (idleReason()) {
+          <div class="alert alert-warning" style="margin-bottom:1rem">
+            <span>⏱</span> Signed out due to inactivity.
           </div>
         }
 
-        <div class="form-group" style="margin-bottom:1rem">
-          <label>Email address</label>
-          <input type="email" [(ngModel)]="email" placeholder="you@example.com"
-                 autocomplete="email" (keydown.enter)="login()">
-        </div>
+        @if (error()) {
+          <div class="alert alert-error" style="margin-bottom:1rem">{{ error() }}</div>
+        }
 
-        <div class="form-group" style="margin-bottom:1.5rem">
+        <div class="form-group">
+          <label>Email</label>
+          <input type="email" [(ngModel)]="email"
+                 placeholder="you@example.com"
+                 (keyup.enter)="login()">
+        </div>
+        <div class="form-group">
           <label>Password</label>
-          <input type="password" [(ngModel)]="password" placeholder="••••••••"
-                 autocomplete="current-password" (keydown.enter)="login()">
+          <input type="password" [(ngModel)]="password"
+                 placeholder="••••••••"
+                 (keyup.enter)="login()">
         </div>
 
-        <button class="btn btn-primary btn-lg"
-                style="width:100%;justify-content:center"
+        <button class="btn btn-primary" style="width:100%;justify-content:center;margin-top:.5rem"
                 (click)="login()" [disabled]="loading()">
           @if (loading()) { <span class="loading-spinner"></span> }
-          Sign In
+          Sign in
         </button>
 
-        <p style="text-align:center;margin-top:1.25rem;font-size:0.875rem;
-                  color:var(--text-muted)">
-          Don't have an account? <a routerLink="/auth/register">Register</a>
+        <p style="text-align:center;margin-top:1.25rem;font-size:0.85rem;color:var(--text-muted)">
+          No account?
+          <a routerLink="/auth/register" style="color:var(--amber)">Register</a>
         </p>
       </div>
     </div>
-  `,
+  `
 })
 export class LoginComponent {
   email    = '';
   password = '';
-  error    = signal('');
   loading  = signal(false);
+  error    = signal('');
+  idleReason = signal(false);
 
-  private returnUrl: string;
+  private returnUrl = '/dashboard';
 
   constructor(
     private auth:   AuthService,
     private router: Router,
     private route:  ActivatedRoute,
   ) {
-    this.returnUrl = this.route.snapshot.queryParamMap.get('returnUrl') || '/dashboard';
-    if (this.route.snapshot.queryParamMap.get('reason') === 'idle') {
-      this.error.set('You were signed out after 10 minutes of inactivity.');
-    }
-  }
-
-  isIdleMessage(): boolean {
-    return this.error().includes('inactivity');
+    this.returnUrl = this.route.snapshot.queryParamMap.get('returnUrl') ?? '/dashboard';
+    this.idleReason.set(this.route.snapshot.queryParamMap.get('reason') === 'idle');
   }
 
   async login() {
     if (!this.email || !this.password) {
-      this.error.set('Please fill in all fields');
+      this.error.set('Please enter email and password.');
       return;
     }
     this.loading.set(true);
@@ -88,7 +84,10 @@ export class LoginComponent {
       await this.auth.signIn(this.email, this.password);
       await this.router.navigateByUrl(this.returnUrl);
     } catch (e: any) {
-      this.error.set(e.message || 'Login failed. Check your credentials.');
+      const msg = e?.code === 'auth/invalid-credential' || e?.code === 'auth/user-not-found'
+        ? 'Invalid email or password.'
+        : e?.message ?? 'Sign in failed.';
+      this.error.set(msg);
     } finally {
       this.loading.set(false);
     }

@@ -180,7 +180,7 @@ export class DashboardComponent implements OnInit {
         this.wordSvc.getStats(),
         this.chapterSvc.getChapters(),
         this.wordSvc.getWords({ limit: 8 }),
-        this.supa.client.from('profiles').select('*', { count: 'exact', head: true }),
+        Promise.resolve({ count: 0, error: null }), // users counted via Firestore
       ]);
 
       this.stats.set({

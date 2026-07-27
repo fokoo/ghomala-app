@@ -1,126 +1,83 @@
-
 import { Injectable, signal, NgZone } from '@angular/core';
-import { SupabaseService } from './supabase.service';
+import {
+  getAuth, Auth, signInWithEmailAndPassword, createUserWithEmailAndPassword,
+  signOut as fbSignOut, onAuthStateChanged, User, updatePassword,
+} from 'firebase/auth';
+import {
+  getFirestore, Firestore, doc, getDoc, setDoc, onSnapshot,
+} from 'firebase/firestore';
+import { getApps, initializeApp } from 'firebase/app';
+import { environment } from '../../../environments/environment';
 import { Profile } from '../models';
 
-const IDLE_MS    = 10 * 60 * 1000;
-const IDLE_EVTS  = ['mousemove','keydown','mousedown','touchstart','scroll','click'];
+const IDLE_MS   = 10 * 60 * 1000;
+const IDLE_EVTS = ['mousemove','keydown','mousedown','touchstart','scroll','click'];
 
 @Injectable({ providedIn: 'root' })
 export class AuthService {
   readonly currentUser = signal<Profile | null>(null);
   readonly ready       = signal(false);
 
+  private readonly auth:  Auth;
+  private readonly db:    Firestore;
+
   private idleTimer:      ReturnType<typeof setTimeout> | null = null;
   private idleInterval:   ReturnType<typeof setInterval> | null = null;
   private lastActivity    = Date.now();
-  private boundResetIdle  = () => this.resetIdleTimer();
-  private profileLoading  = false; // guard against concurrent loadProfile calls
+  private boundResetIdle  = () => { this.lastActivity = Date.now(); };
+  private profileUnsub:   (() => void) | null = null;
 
-  constructor(private supa: SupabaseService, private zone: NgZone) {
-    this.init();
+  constructor(private zone: NgZone) {
+    const app   = getApps().length ? getApps()[0] : initializeApp(environment.firebase);
+    this.auth   = getAuth(app);
+    this.db     = getFirestore(app);
 
-    // Re-fetch profile whenever the tab becomes visible — picks up role changes
-    // made in the Supabase dashboard without requiring a sign-out.
-    document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'visible' && this.currentUser()) {
-        this.refreshProfile();
-      }
-    });
-  }
-
-  // ── Init ─────────────────────────────────────────────────────
-
-  private async init(): Promise<void> {
-    try {
-      const { data: { session } } = await this.zone.runOutsideAngular(() =>
-        this.supa.auth.getSession()
-      );
-      if (session?.user) {
-        await this.loadProfile(session.user.id);
+    // Firebase Auth state observer
+    onAuthStateChanged(this.auth, async (user) => {
+      if (user) {
+        await this.loadProfile(user);
         this.startIdleTimer();
-      }
-    } catch (e) {
-      console.warn('[auth] getSession error:', e);
-    } finally {
-      this.ready.set(true);
-    }
-
-    this.supa.auth.onAuthStateChange(async (event, session) => {
-      if (event === 'SIGNED_IN' && session?.user) {
-        await this.loadProfile(session.user.id);
-        this.startIdleTimer();
-      } else if (event === 'SIGNED_OUT' || (event === 'TOKEN_REFRESHED' && !session)) {
+      } else {
         this.currentUser.set(null);
         this.stopIdleTimer();
-      } else if (event === 'TOKEN_REFRESHED' && session?.user) {
-        await this.loadProfile(session.user.id);
+        this.profileUnsub?.();
+      }
+      this.ready.set(true);
+    });
+
+    // Re-check when tab becomes visible
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible' && this.auth.currentUser) {
+        this.loadProfile(this.auth.currentUser);
       }
     });
   }
 
   // ── Profile ──────────────────────────────────────────────────
 
-  /** Public: force-reload the profile from DB. Call after a role change. */
-  async refreshProfile(): Promise<void> {
-    const uid = this.currentUser()?.id;
-    if (!uid || this.profileLoading) return;
-    await this.loadProfile(uid);
+  private async loadProfile(user: User): Promise<void> {
+    // Live listener on ghomala_users/{uid} — role changes propagate instantly
+    this.profileUnsub?.();
+    this.profileUnsub = onSnapshot(
+      doc(this.db, 'ghomala_users', user.uid),
+      (snap) => {
+        const role = snap.data()?.['role'] ?? 'viewer';
+        console.log('[auth] role from Firestore:', role);
+        this.zone.run(() =>
+          this.currentUser.set({
+            id:        user.uid,
+            email:     user.email ?? '',
+            role:      role as Profile['role'],
+            full_name: user.displayName ?? undefined,
+          })
+        );
+      },
+      (err) => console.warn('[auth] profile listener error:', err.message)
+    );
   }
 
-  private async loadProfile(userId: string): Promise<void> {
-    this.profileLoading = true;
-    try {
-      // Use maybeSingle() — returns null instead of error when row not found.
-      // This avoids masking real errors with PGRST116 noise.
-      const { data, error } = await this.zone.runOutsideAngular(() =>
-        this.supa.client
-          .from('profiles')
-          .select('id, email, role, full_name, created_at')
-          .eq('id', userId)
-          .maybeSingle()
-      );
-
-      if (error) {
-        console.warn('[auth] loadProfile error:', error.code, error.message);
-        // Only set a minimal fallback if we have NO user at all yet.
-        // Never downgrade an already-loaded user on a transient error.
-        if (!this.currentUser()) {
-          this.currentUser.set({ id: userId, email: '', role: 'viewer' });
-        }
-        return;
-      }
-
-      if (data) {
-        console.log('[auth] role from DB:', (data as Profile).role);
-        // Always write the fresh DB value — this is how role changes propagate
-        this.currentUser.set(data as Profile);
-      } else {
-        // Row doesn't exist yet (trigger may not have fired).
-        // Wait briefly and retry once before giving up.
-        await new Promise(r => setTimeout(r, 600));
-        const { data: retry } = await this.zone.runOutsideAngular(() =>
-          this.supa.client
-            .from('profiles')
-            .select('id, email, role, full_name, created_at')
-            .eq('id', userId)
-            .maybeSingle()
-        );
-
-        if (retry) {
-          this.currentUser.set(retry as Profile);
-        } else if (!this.currentUser()) {
-          this.currentUser.set({ id: userId, email: '', role: 'viewer' });
-        }
-      }
-    } catch (err) {
-      console.warn('[auth] loadProfile threw:', err);
-      if (!this.currentUser()) {
-        this.currentUser.set({ id: userId, email: '', role: 'viewer' });
-      }
-    } finally {
-      this.profileLoading = false;
-    }
+  async refreshProfile(): Promise<void> {
+    if (this.auth.currentUser) await this.loadProfile(this.auth.currentUser);
   }
 
   // ── Idle timer ───────────────────────────────────────────────
@@ -128,15 +85,10 @@ export class AuthService {
   private startIdleTimer(): void {
     this.stopIdleTimer();
     this.lastActivity = Date.now();
-
-    // Record activity time on each user event — simple and Zone.js-safe
     this.zone.runOutsideAngular(() => {
       IDLE_EVTS.forEach(e =>
         window.addEventListener(e, this.boundResetIdle, { passive: true })
       );
-
-      // Check every 30 seconds whether the user has been idle for IDLE_MS
-      // This is simpler and more reliable than resetting a setTimeout on each event
       this.idleInterval = setInterval(() => {
         if (Date.now() - this.lastActivity >= IDLE_MS) {
           this.zone.run(() => this.idleSignOut());
@@ -146,14 +98,8 @@ export class AuthService {
   }
 
   private stopIdleTimer(): void {
-    if (this.idleTimer)    { clearTimeout(this.idleTimer);      this.idleTimer    = null; }
-    if (this.idleInterval) { clearInterval(this.idleInterval);  this.idleInterval = null; }
+    if (this.idleInterval) { clearInterval(this.idleInterval); this.idleInterval = null; }
     IDLE_EVTS.forEach(e => window.removeEventListener(e, this.boundResetIdle));
-  }
-
-  // boundResetIdle now just updates the timestamp — no setTimeout manipulation
-  private resetIdleTimer(): void {
-    this.lastActivity = Date.now();
   }
 
   private async idleSignOut(): Promise<void> {
@@ -163,27 +109,47 @@ export class AuthService {
 
   // ── Public API ───────────────────────────────────────────────
 
-  async signIn(email: string, password: string) {
-    const { data, error } = await this.zone.runOutsideAngular(() =>
-      this.supa.auth.signInWithPassword({ email, password })
+  async signIn(email: string, password: string): Promise<void> {
+    await this.zone.runOutsideAngular(() =>
+      signInWithEmailAndPassword(this.auth, email, password)
     );
-    if (error) throw error;
-    if (data.user) await this.loadProfile(data.user.id);
-    return data;
   }
 
-  async signUp(email: string, password: string, fullName: string) {
-    const { data, error } = await this.zone.runOutsideAngular(() =>
-      this.supa.auth.signUp({ email, password, options: { data: { full_name: fullName } } })
+  async signUp(email: string, password: string, fullName: string): Promise<void> {
+    const { user } = await this.zone.runOutsideAngular(() =>
+      createUserWithEmailAndPassword(this.auth, email, password)
     );
-    if (error) throw error;
-    return data;
+    // Create profile doc in Firestore
+    await setDoc(doc(this.db, 'ghomala_users', user.uid), {
+      email,
+      full_name: fullName,
+      role: 'viewer',
+      created_at: new Date().toISOString(),
+    });
   }
 
   async signOut(): Promise<void> {
     this.stopIdleTimer();
+    this.profileUnsub?.();
     this.currentUser.set(null);
-    try { await this.zone.runOutsideAngular(() => this.supa.auth.signOut()); } catch { /* ignore */ }
+    try { await this.zone.runOutsideAngular(() => fbSignOut(this.auth)); } catch {}
+  }
+
+  async updatePassword(newPassword: string): Promise<void> {
+    if (!this.auth.currentUser) throw new Error('Not signed in');
+    await this.zone.runOutsideAngular(() =>
+      updatePassword(this.auth.currentUser!, newPassword)
+    );
+  }
+
+  /** Get Firebase ID token — used by Cloudflare Worker for audio uploads. */
+  async getIdToken(): Promise<string | null> {
+    try {
+      if (!this.auth.currentUser) return null;
+      return await this.zone.runOutsideAngular(() =>
+        this.auth.currentUser!.getIdToken(false)
+      );
+    } catch { return null; }
   }
 
   isAdmin():  boolean { return this.currentUser()?.role === 'admin'; }
@@ -192,20 +158,8 @@ export class AuthService {
     return r === 'admin' || r === 'editor';
   }
 
+  /** Update another user's role (admin only) — writes to ghomala_users/{uid}. */
   async updateUserRole(userId: string, role: string): Promise<void> {
-    const { error } = await this.zone.runOutsideAngular(() =>
-      this.supa.client.from('profiles').update({ role }).eq('id', userId)
-    );
-    if (error) throw error;
-  }
-
-  async updateProfile(updates: Partial<Pick<Profile, 'full_name'>>): Promise<void> {
-    const uid = this.currentUser()?.id;
-    if (!uid) return;
-    const { error } = await this.zone.runOutsideAngular(() =>
-      this.supa.client.from('profiles').update(updates).eq('id', uid)
-    );
-    if (error) throw error;
-    this.currentUser.update(p => p ? { ...p, ...updates } : p);
+    await setDoc(doc(this.db, 'ghomala_users', userId), { role }, { merge: true });
   }
 }

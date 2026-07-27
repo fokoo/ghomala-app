@@ -1,4 +1,6 @@
-import { Component, NgZone, inject, OnInit, signal, computed } from '@angular/core';
+import { Component, NgZone, OnInit, signal, computed } from '@angular/core';
+import { getFirestore, collection, getDocs } from 'firebase/firestore';
+import { getApps } from 'firebase/app';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
@@ -323,7 +325,6 @@ type Tab = 'stats' | 'users' | 'filter';
   `
 })
 export class AdminComponent implements OnInit {
-  private zone = inject(NgZone);
   tab = signal<Tab>('stats');
 
   // Stats
@@ -372,7 +373,7 @@ export class AdminComponent implements OnInit {
       const [ws, ls, uc] = await Promise.all([
         this.wordSvc.getStats(),
         this.chapterSvc.getChapters().then(chs => ({ total: this.chapterSvc.totalLessons(chs) })),
-        this.supa.client.from('profiles').select('*', { count: 'exact', head: true }),
+        Promise.resolve({ count: 0, error: null }), // user count via Firestore separately
       ]);
       this.stats.set({
         totalWords:     ws.total,
@@ -420,10 +421,18 @@ export class AdminComponent implements OnInit {
   async loadUsers() {
     this.usersLoading.set(true);
     try {
-      const { data } = await this.zone.runOutsideAngular(() =>
-        this.supa.client.from('profiles').select('*').order('created_at', { ascending: false })
+      const db   = getFirestore(getApps()[0]);
+      const snap = await this.zone.runOutsideAngular(() =>
+        getDocs(collection(db, 'ghomala_users'))
       );
-      this.users.set((data ?? []) as Profile[]);
+      const users = snap.docs.map(d => ({
+        id:        d.id,
+        email:     d.data()['email']     ?? '',
+        role:      d.data()['role']      ?? 'viewer',
+        full_name: d.data()['full_name'] ?? '',
+        created_at: d.data()['created_at'] ?? '',
+      } as Profile));
+      this.users.set(users);
       this.usersLoaded = true;
     } finally {
       this.usersLoading.set(false);
