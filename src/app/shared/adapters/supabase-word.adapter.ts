@@ -2,7 +2,7 @@ import { Injectable, NgZone } from '@angular/core';
 import { IWordRepository, WordFilters } from '../ports/word-repository.port';
 import { SupabaseService } from '../services/supabase.service';
 import { Word } from '../models';
-import { expandWord, generateIdGhom, RichWordInput } from '../services/word-expander';
+import { generateIdGhom } from '../services/word-expander';
 
 function withTimeout<T>(p: PromiseLike<T>, ms: number, label: string): Promise<T> {
   let t: ReturnType<typeof setTimeout>;

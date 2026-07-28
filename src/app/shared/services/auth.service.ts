@@ -1,4 +1,4 @@
-import { Injectable, signal, NgZone } from '@angular/core';
+import { Injectable, signal } from '@angular/core';
 import {
   getAuth, Auth, signInWithEmailAndPassword, createUserWithEmailAndPassword,
   signOut as fbSignOut, onAuthStateChanged, User, updatePassword,
@@ -27,7 +27,7 @@ export class AuthService {
   private boundResetIdle  = () => { this.lastActivity = Date.now(); };
   private profileUnsub:   (() => void) | null = null;
 
-  constructor(private zone: NgZone) {
+  constructor() {
     const app   = getApps().length ? getApps()[0] : initializeApp(environment.firebase);
     this.auth   = getAuth(app);
     this.db     = getFirestore(app);
@@ -63,14 +63,12 @@ export class AuthService {
       (snap) => {
         const role = snap.data()?.['role'] ?? 'viewer';
         console.log('[auth] role from Firestore:', role);
-        this.zone.run(() =>
-          this.currentUser.set({
+        this.currentUser.set({
             id:        user.uid,
             email:     user.email ?? '',
             role:      role as Profile['role'],
             full_name: user.displayName ?? undefined,
-          })
-        );
+          });
       },
       (err) => console.warn('[auth] profile listener error:', err.message)
     );
@@ -85,16 +83,14 @@ export class AuthService {
   private startIdleTimer(): void {
     this.stopIdleTimer();
     this.lastActivity = Date.now();
-    this.zone.runOutsideAngular(() => {
-      IDLE_EVTS.forEach(e =>
-        window.addEventListener(e, this.boundResetIdle, { passive: true })
-      );
-      this.idleInterval = setInterval(() => {
-        if (Date.now() - this.lastActivity >= IDLE_MS) {
-          this.zone.run(() => this.idleSignOut());
-        }
-      }, 30_000);
-    });
+    IDLE_EVTS.forEach(e =>
+      window.addEventListener(e, this.boundResetIdle, { passive: true })
+    );
+    this.idleInterval = setInterval(() => {
+      if (Date.now() - this.lastActivity >= IDLE_MS) {
+        this.idleSignOut();
+      }
+    }, 30_000);
   }
 
   private stopIdleTimer(): void {
@@ -110,15 +106,11 @@ export class AuthService {
   // ── Public API ───────────────────────────────────────────────
 
   async signIn(email: string, password: string): Promise<void> {
-    await this.zone.runOutsideAngular(() =>
-      signInWithEmailAndPassword(this.auth, email, password)
-    );
+    await signInWithEmailAndPassword(this.auth, email, password);
   }
 
   async signUp(email: string, password: string, fullName: string): Promise<void> {
-    const { user } = await this.zone.runOutsideAngular(() =>
-      createUserWithEmailAndPassword(this.auth, email, password)
-    );
+    const { user } = await createUserWithEmailAndPassword(this.auth, email, password);
     // Create profile doc in Firestore
     await setDoc(doc(this.db, 'ghomala_users', user.uid), {
       email,
@@ -132,23 +124,19 @@ export class AuthService {
     this.stopIdleTimer();
     this.profileUnsub?.();
     this.currentUser.set(null);
-    try { await this.zone.runOutsideAngular(() => fbSignOut(this.auth)); } catch {}
+    try { await fbSignOut(this.auth); } catch {}
   }
 
   async updatePassword(newPassword: string): Promise<void> {
     if (!this.auth.currentUser) throw new Error('Not signed in');
-    await this.zone.runOutsideAngular(() =>
-      updatePassword(this.auth.currentUser!, newPassword)
-    );
+    await updatePassword(this.auth.currentUser!, newPassword);
   }
 
   /** Get Firebase ID token — used by Cloudflare Worker for audio uploads. */
   async getIdToken(): Promise<string | null> {
     try {
       if (!this.auth.currentUser) return null;
-      return await this.zone.runOutsideAngular(() =>
-        this.auth.currentUser!.getIdToken(false)
-      );
+      return await this.auth.currentUser!.getIdToken(false);
     } catch { return null; }
   }
 
@@ -156,6 +144,14 @@ export class AuthService {
   isEditor(): boolean {
     const r = this.currentUser()?.role;
     return r === 'admin' || r === 'editor';
+  }
+
+  /** Update own profile (full_name) in Firestore. */
+  async updateProfile(updates: { full_name?: string }): Promise<void> {
+    const uid = this.auth.currentUser?.uid;
+    if (!uid) return;
+    await setDoc(doc(this.db, 'ghomala_users', uid), updates, { merge: true });
+    this.currentUser.update(p => p ? { ...p, ...updates } : p);
   }
 
   /** Update another user's role (admin only) — writes to ghomala_users/{uid}. */

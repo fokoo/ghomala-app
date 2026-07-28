@@ -351,6 +351,7 @@ export class AdminComponent implements OnInit {
     private chapterSvc: ChapterService,
     private toast: ToastService,
     private supa: SupabaseService,
+    private zone: NgZone,
   ) {}
 
   async ngOnInit() {
@@ -422,10 +423,8 @@ export class AdminComponent implements OnInit {
     this.usersLoading.set(true);
     try {
       const db   = getFirestore(getApps()[0]);
-      const snap = await this.zone.runOutsideAngular(() =>
-        getDocs(collection(db, 'ghomala_users'))
-      );
-      const users = snap.docs.map(d => ({
+      const snap = await getDocs(collection(db, 'ghomala_users'));
+      const users = snap.docs.map((d: any) => ({
         id:        d.id,
         email:     d.data()['email']     ?? '',
         role:      d.data()['role']      ?? 'viewer',

@@ -1,4 +1,4 @@
-import { Injectable } from '@angular/core';
+import { Injectable, NgZone } from '@angular/core';
 import { IAudioStorage } from '../ports/audio-storage.port';
 import { environment } from '../../../environments/environment';
 
@@ -7,6 +7,8 @@ export class CloudflareAudioAdapter implements IAudioStorage {
   private readonly workerUrl = environment.cloudflareWorkerUrl;
   private readonly publicBaseUrl = environment.cloudflarePublicUrl;
 
+  constructor(private zone: NgZone) {}
+
   async uploadWordAudio(file: File, idGhom: string, idToken: string): Promise<string> {
     const ext = 'm4a';
     const key = `audio/${idGhom}.${ext}`;
@@ -14,14 +16,14 @@ export class CloudflareAudioAdapter implements IAudioStorage {
 
     console.log('[CloudflareAudio] uploading', file.name, '→', key);
 
-    const res = await fetch(url, {
+    const res = await this.zone.runOutsideAngular(() => fetch(url, {
       method: 'POST',
       headers: {
         'Authorization': `Bearer ${idToken}`,
         'Content-Type': 'audio/mp4',
       },
       body: file,
-    });
+    }));
 
     if (!res.ok) {
       const err = await res.json().catch(() => ({ error: res.statusText }));
