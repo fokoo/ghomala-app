@@ -65,15 +65,22 @@ export class WordService {
     const rows = Array.from(allRows.values());
     console.log(`[importWords] ${inputs.length} inputs → ${rows.length} rows`);
 
+    // Batch existence check — ONE request per 500 rows instead of one
+    // request per row. This is what makes large imports fast instead of
+    // appearing to hang for minutes on a few thousand rows.
+    console.log('[importWords] checking for existing words...');
+    const existingMap = await this.repo.getWordsByIdGhoms(
+      rows.map(r => r.id_ghom!).filter(Boolean)
+    );
+    console.log(`[importWords] ${existingMap.size} already exist in DB`);
+
     let inserted = 0, replaced = 0, merged = 0, skipped = 0;
     const errors: any[] = [];
     let done = 0;
 
     for (const row of rows) {
       try {
-        const existing = await this.repo.getWord(row.id_ghom! as any) ??
-          // also check by id_ghom via search
-          await this.findByIdGhom(row.id_ghom!);
+        const existing = existingMap.get(row.id_ghom!) ?? null;
 
         if (existing) {
           const choice = onConflict ? await onConflict(row, existing) : 'skip';
@@ -104,12 +111,6 @@ export class WordService {
       onProgress?.(done);
     }
     return { inserted, replaced, merged, skipped, errors };
-  }
-
-  private async findByIdGhom(idGhom: string): Promise<Word | null> {
-    // Search by id_ghom — delegate to repo's search or a direct lookup
-    const results = await this.repo.searchWords(idGhom, 'ghomala');
-    return results.find(w => w.id_ghom === idGhom) ?? null;
   }
 
   // ── Export helpers ────────────────────────────────────────────

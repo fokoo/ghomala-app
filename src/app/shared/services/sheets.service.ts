@@ -1,6 +1,6 @@
 import { Injectable } from '@angular/core';
 import { Word, Chapter, LessonItem, ChapterLevel } from '../models';
-import { RichWordInput, expandWord } from './word-expander';
+import { RichWordInput, expandWord, splitExamples } from './word-expander';
 
 @Injectable({ providedIn: 'root' })
 export class SheetsService {
@@ -21,14 +21,31 @@ export class SheetsService {
     const rows = await this.fetchCsv(url);
     if (rows.length < 2) return [];
     const headers = rows[0].map(h => h.trim().toLowerCase());
-    return rows.slice(1)
-      .filter(row => row.some(c => c.trim()))
-      .map(row => {
-        const r: Record<string, string> = {};
-        headers.forEach((h, i) => { r[h] = (row[i] ?? '').trim(); });
-        return this.mapWordRow(r);
-      })
-      .filter(w => !!w.ghomala);
+    const out: RichWordInput[] = [];
+
+    for (const row of rows.slice(1)) {
+      if (!row.some(c => c.trim())) continue;
+      const r: Record<string, string> = {};
+      headers.forEach((h, i) => { r[h] = (row[i] ?? '').trim(); });
+
+      const mapped = this.mapWordRow(r);
+      if (mapped.ghomala) {
+        // Normal case: 'word' column had a value
+        out.push(mapped);
+        continue;
+      }
+
+      // Recovery: no 'word' value, but expressions_examples/comments may
+      // still hold one or more Ghomala expressions. Without this, ~35-40%
+      // of rows in the CompletDataBaseGhomala sheet get silently dropped.
+      const rawExpr = (r['expressions_examples'] || r['examples_ghomala'] || r['comments'] || '').trim();
+      if (!rawExpr) continue;
+
+      for (const expr of splitExamples(rawExpr)) {
+        out.push({ ...mapped, ghomala: expr, examples_ghomala: [] });
+      }
+    }
+    return out;
   }
 
   async fetchLessons(url: string): Promise<Record<string, string>[]> {

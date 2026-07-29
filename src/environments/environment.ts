@@ -1,7 +1,7 @@
 export const environment = {
   production: false,
   supabaseUrl:  'https://rxisvumxjuxqmgstceaq.supabase.co',
-  supabaseKey:  'sb_publishable_M0b1TbJHALKiwGllcujJ3w_SkJHulOS',
+  supabaseKey:        'sb_publishable_M0b1TbJHALKiwGllcujJ3w_SkJHulOS',
   cloudflareWorkerUrl: 'https://ghomsi-audio-worker.fokofotso.workers.dev',
   cloudflarePublicUrl: 'https://pub-4b1bb7b0c9f040c29e2850aeea90c9da.r2.dev',
   firebase: {

@@ -14,6 +14,8 @@ export interface WordFilters {
 export interface IWordRepository {
   getWords(filters?: WordFilters): Promise<{ words: Word[]; count: number }>;
   getWord(id: string): Promise<Word | null>;
+  getWordByIdGhom(idGhom: string): Promise<Word | null>;
+  getWordsByIdGhoms(idGhoms: string[]): Promise<Map<string, Word>>;
   getNextWordWithoutAudio(excludeId?: string): Promise<Word | null>;
   searchWords(query: string, language?: string): Promise<Word[]>;
   createWord(word: Partial<Word>): Promise<Word>;

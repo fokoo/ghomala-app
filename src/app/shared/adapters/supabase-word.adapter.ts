@@ -1,8 +1,9 @@
 import { Injectable, NgZone } from '@angular/core';
 import { IWordRepository, WordFilters } from '../ports/word-repository.port';
 import { SupabaseService } from '../services/supabase.service';
+import { AuthService } from '../services/auth.service';
 import { Word } from '../models';
-import { generateIdGhom } from '../services/word-expander';
+import { expandWord, generateIdGhom, RichWordInput } from '../services/word-expander';
 
 function withTimeout<T>(p: PromiseLike<T>, ms: number, label: string): Promise<T> {
   let t: ReturnType<typeof setTimeout>;
@@ -15,7 +16,7 @@ function withTimeout<T>(p: PromiseLike<T>, ms: number, label: string): Promise<T
 @Injectable()
 export class SupabaseWordAdapter implements IWordRepository {
 
-  constructor(private supa: SupabaseService, private zone: NgZone) {}
+  constructor(private supa: SupabaseService, private zone: NgZone, private authSvc: AuthService) {}
 
   async getWords(filters?: WordFilters): Promise<{ words: Word[]; count: number }> {
     let q = this.supa.client.from('words').select('*', { count: 'exact' });
@@ -36,6 +37,37 @@ export class SupabaseWordAdapter implements IWordRepository {
     );
     if (error) throw error;
     return data as Word | null;
+  }
+
+  async getWordByIdGhom(idGhom: string): Promise<Word | null> {
+    const { data, error } = await this.zone.runOutsideAngular(() =>
+      this.supa.client.from('words').select('*').eq('id_ghom', idGhom).maybeSingle()
+    );
+    if (error) throw error;
+    return data as Word | null;
+  }
+
+  /**
+   * Batch existence check — one request for up to ~500 id_ghoms instead of
+   * one request per row. This is what makes bulk import fast instead of
+   * appearing to hang for large sheets/JSON imports.
+   */
+  async getWordsByIdGhoms(idGhoms: string[]): Promise<Map<string, Word>> {
+    const map = new Map<string, Word>();
+    if (!idGhoms.length) return map;
+
+    const CHUNK = 500;
+    for (let i = 0; i < idGhoms.length; i += CHUNK) {
+      const slice = idGhoms.slice(i, i + CHUNK);
+      const { data, error } = await this.zone.runOutsideAngular(() =>
+        this.supa.client.from('words').select('*').in('id_ghom', slice)
+      );
+      if (error) throw error;
+      for (const w of (data ?? []) as Word[]) {
+        if (w.id_ghom) map.set(w.id_ghom, w);
+      }
+    }
+    return map;
   }
 
   async getNextWordWithoutAudio(excludeId?: string): Promise<Word | null> {
@@ -61,38 +93,49 @@ export class SupabaseWordAdapter implements IWordRepository {
     return (data ?? []) as Word[];
   }
 
+  /**
+   * All writes go through the `word-write` Edge Function, which verifies
+   * the Firebase ID token + role server-side before touching the DB with
+   * the service-role key. The browser never holds that key.
+   */
+  private async callSecureWrite(action: 'create' | 'update' | 'delete', payload: any): Promise<any> {
+    const idToken = await this.authSvc.getIdToken();
+    if (!idToken) throw new Error('Not signed in — please sign in again.');
+
+    const res = await this.zone.runOutsideAngular(() =>
+      withTimeout(
+        fetch(`${this.supa.functionsUrl}/word-write`, {
+          method: 'POST',
+          headers: {
+            'Authorization': `Bearer ${idToken}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ action, payload }),
+        }),
+        15_000, `Word ${action}`,
+      )
+    );
+
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(body.error ?? `Word ${action} failed (${res.status})`);
+    return body.data;
+  }
+
   async createWord(word: Partial<Word>): Promise<Word> {
     const row = this.sanitise(word);
     if (!navigator.onLine) throw new Error('No internet connection.');
     console.log('[SupabaseWord] insert:', row);
-    const { data, error } = await this.zone.runOutsideAngular(() =>
-      withTimeout(
-        this.supa.client.from('words').insert(row).select().single(),
-        15_000, 'Create word'
-      )
-    );
-    if (error) throw error;
-    return data as Word;
+    return await this.callSecureWrite('create', row);
   }
 
   async updateWord(id: string, word: Partial<Word>): Promise<Word> {
     const row = this.sanitise(word);
     if (!navigator.onLine) throw new Error('No internet connection.');
-    const { data, error } = await this.zone.runOutsideAngular(() =>
-      withTimeout(
-        this.supa.client.from('words').update(row).eq('id', id).select().single(),
-        15_000, 'Update word'
-      )
-    );
-    if (error) throw error;
-    return data as Word;
+    return await this.callSecureWrite('update', { id, data: row });
   }
 
   async deleteWord(id: string): Promise<void> {
-    const { error } = await this.zone.runOutsideAngular(() =>
-      this.supa.client.from('words').delete().eq('id', id)
-    );
-    if (error) throw error;
+    await this.callSecureWrite('delete', { id });
   }
 
   async exportWords(filters?: { validated?: boolean }): Promise<Word[]> {
