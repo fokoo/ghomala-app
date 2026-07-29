@@ -1,4 +1,4 @@
-import { Component, OnInit, OnDestroy, signal, ViewChildren, QueryList, ElementRef, AfterViewInit, NgZone } from '@angular/core';
+import { Component, OnInit, OnDestroy, signal, ViewChildren, QueryList, ElementRef, AfterViewInit, Inject } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { Router, ActivatedRoute } from '@angular/router';
@@ -6,7 +6,7 @@ import { ChapterService } from '../../shared/services/chapter.service';
 import { AuthService } from '../../shared/services/auth.service';
 import { ToastService } from '../../shared/services/toast.service';
 import { AutoResizeDirective } from '../../shared/directives/auto-resize.directive';
-import { SupabaseService } from '../../shared/services/supabase.service';
+import { AUDIO_STORAGE, IAudioStorage } from '../../shared/ports/audio-storage.port';
 import { Chapter, LessonItem, LessonPart, ChapterLevel } from '../../shared/models';
 
 // ── Helpers ──────────────────────────────────────────────────
@@ -14,7 +14,6 @@ import { Chapter, LessonItem, LessonPart, ChapterLevel } from '../../shared/mode
 function blankPart(idx: number): LessonPart {
   return {
     id: 'p' + (idx + 1),
-    label_gh: '', label_fr: '', label_en: '',
     content_gh: '', content_fr: '', content_en: '',
     question_gh: '', question_fr: '', question_en: '',
     answers_gh: ['', '', ''],
@@ -420,7 +419,7 @@ export class LessonFormComponent implements OnInit, OnDestroy {
   draftSavedAt = signal('');
 
   readonly langs = [
-    { key: 'gh', label: "Ghomala'", qPlaceholder: 'Pù…?', correct: 'Pa\' Pəpuŋ', wrong: 'Pa\' Pɔ\'' },
+    { key: 'gh', label: "Ghomala'", qPlaceholder: '…sǐ gə̀?', correct: 'Correct', wrong: 'Wrong' },
     { key: 'fr', label: 'Français', qPlaceholder: 'Comment…?', correct: 'Bonne réponse', wrong: 'Mauvaise' },
     { key: 'en', label: 'English',  qPlaceholder: 'How…?',     correct: 'Correct answer', wrong: 'Wrong answer' },
   ];
@@ -431,8 +430,7 @@ export class LessonFormComponent implements OnInit, OnDestroy {
 
   constructor(
     private chapterSvc: ChapterService,
-    private supa:       SupabaseService,
-    private zone:       NgZone,
+    @Inject(AUDIO_STORAGE) private audioStorage: IAudioStorage,
     public  auth:       AuthService,
     private toast:      ToastService,
     private router:     Router,
@@ -609,13 +607,11 @@ export class LessonFormComponent implements OnInit, OnDestroy {
   private async uploadAudio(file: File, name: string): Promise<string | undefined> {
     this.uploading.set(true);
     try {
-      const ext  = file.name.split('.').pop() ?? 'webm';
-      const path = `lesson-audio/${name}.${ext}`;
-      const { error } = await this.zone.runOutsideAngular(() =>
-        this.supa.storage.from('word-media').upload(path, file, { upsert: true, contentType: file.type })
-      );
-      if (error) throw error;
-      return this.supa.storage.from('word-media').getPublicUrl(path).data.publicUrl;
+      const idToken = await this.auth.getIdToken();
+      if (!idToken) throw new Error('Not signed in to Firebase — cannot upload audio.');
+      // Use "lesson-<name>" as the storage key so it doesn't collide with
+      // word audio (which uses plain id_ghom keys)
+      return await this.audioStorage.uploadWordAudio(file, `lesson-${name}`, idToken);
     } catch (e: any) {
       this.toast.error('Audio upload failed: ' + e.message);
       return undefined;

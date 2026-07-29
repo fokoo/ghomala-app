@@ -27,7 +27,11 @@ export class CloudflareAudioAdapter implements IAudioStorage {
 
     if (!res.ok) {
       const err = await res.json().catch(() => ({ error: res.statusText }));
-      throw new Error(`Upload failed (${res.status}): ${(err as any).error ?? res.statusText}`);
+      const detail = (err as any).error ?? res.statusText;
+      const hint = res.status === 404
+        ? ' — the Worker may not have the /upload-word route deployed yet (run "wrangler deploy")'
+        : '';
+      throw new Error(`Upload failed (${res.status}): ${detail}${hint}`);
     }
 
     const data = await res.json() as { url: string };

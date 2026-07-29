@@ -8,6 +8,26 @@ import {
 import { getApps, initializeApp } from 'firebase/app';
 import { environment } from '../../../environments/environment';
 
+/**
+ * Recursively removes undefined values from an object/array — Firestore's
+ * setDoc() throws "Unsupported field value: undefined" if any nested
+ * field (even inside arrays like lessons[].parts[]) is undefined.
+ * Converts undefined → null so the field is still present but valid.
+ */
+function stripUndefinedDeep<T>(value: T): T {
+  if (Array.isArray(value)) {
+    return value.map(v => stripUndefinedDeep(v)) as any;
+  }
+  if (value !== null && typeof value === 'object') {
+    const out: any = {};
+    for (const [k, v] of Object.entries(value)) {
+      out[k] = v === undefined ? null : stripUndefinedDeep(v);
+    }
+    return out;
+  }
+  return value;
+}
+
 @Injectable()
 export class FirestoreChapterAdapter implements IChapterRepository {
   private readonly db: Firestore;
@@ -31,10 +51,11 @@ export class FirestoreChapterAdapter implements IChapterRepository {
 
   async saveChapter(chapter: Chapter): Promise<Chapter> {
     const { id, ...data } = this.sanitise(chapter);
-    await setDoc(doc(this.db, this.COL, id), {
+    const clean = stripUndefinedDeep({
       ...data,
       updated_at: new Date().toISOString(),
     });
+    await setDoc(doc(this.db, this.COL, id), clean);
     return chapter;
   }
 

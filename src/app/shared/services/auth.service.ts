@@ -45,10 +45,14 @@ export class AuthService {
       this.ready.set(true);
     });
 
-    // Re-check when tab becomes visible
+    // Re-check when tab becomes visible.
+    // Also reset the idle timer's activity timestamp here — browsers
+    // throttle setInterval in background tabs, so returning to a
+    // long-backgrounded tab must not be treated as "idle" activity gap.
     document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'visible' && this.auth.currentUser) {
-        this.loadProfile(this.auth.currentUser);
+      if (document.visibilityState === 'visible') {
+        this.lastActivity = Date.now();
+        if (this.auth.currentUser) this.loadProfile(this.auth.currentUser);
       }
     });
   }
@@ -87,6 +91,10 @@ export class AuthService {
       window.addEventListener(e, this.boundResetIdle, { passive: true })
     );
     this.idleInterval = setInterval(() => {
+      // Skip the check entirely while the tab is hidden/backgrounded —
+      // browsers throttle timers there, so a stale check right as the
+      // tab regains focus could otherwise fire a false idle sign-out.
+      if (document.visibilityState !== 'visible') return;
       if (Date.now() - this.lastActivity >= IDLE_MS) {
         this.idleSignOut();
       }
@@ -99,6 +107,8 @@ export class AuthService {
   }
 
   private async idleSignOut(): Promise<void> {
+    console.log('[auth] idle timeout reached — signing out. Idle for',
+      Math.round((Date.now() - this.lastActivity) / 1000), 'seconds');
     await this.signOut();
     window.location.href = '/auth/login?reason=idle';
   }
