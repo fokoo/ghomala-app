@@ -94,11 +94,207 @@ export class ExcelService {
    * Reads the "Lessons" sheet (flat rows, one per LessonPart).
    * answers_gh/fr/en cells are pipe-delimited strings.
    */
+  /**
+   * Import from the 4-sheet normalized workbook format:
+   *   Chapters  → chapter_id, title_en/fr/gh, description_en/fr/gh, order_index
+   *   Lessons   → lesson_id, chapter_id, title_en/fr/gh, summary_en/fr/gh, order_index
+   *   Contents  → content_id, lesson_id, content_type, body_en/fr/gh, order_index
+   *   Questions → exercise_id, lesson_id, content_id, question_type, correct_answer,
+   *               title_en/fr/gh, question_en/fr/gh, options_en/fr/gh (# separated)
+   *
+   * Contents rows become LessonParts. Questions attach to the matching
+   * Contents part (by content_id) if present, otherwise create their own
+   * part under the lesson. Options are reordered so the correct answer
+   * is always index 0, matching this app's "first answer = correct"
+   * convention used elsewhere (see the sample sheet in lesson-list).
+   */
+  private importNormalizedChapters(wb: XLSX.WorkBook): { chapters: Chapter[]; warnings: string[] } {
+    const sheetRows = (name: string): any[] =>
+      wb.SheetNames.includes(name)
+        ? XLSX.utils.sheet_to_json<any>(wb.Sheets[name], { defval: '' })
+        : [];
+
+    const str = (v: any): string => {
+      const s = String(v ?? '').trim();
+      return (s && s.toLowerCase() !== '(blank)') ? s : '';
+    };
+    const num = (v: any): number | undefined => {
+      const n = Number(v);
+      return Number.isFinite(n) ? n : undefined;
+    };
+    const splitOptions = (v: any): string[] =>
+      str(v) ? str(v).split('#').map(x => x.trim()).filter(Boolean) : [];
+
+    const chapterRows  = sheetRows('Chapters');
+    const lessonRows   = sheetRows('Lessons');
+    const contentRows  = sheetRows('Contents');
+    const questionRows = sheetRows('Questions');
+
+    // ── Chapters ────────────────────────────────────────────────
+    const chapMap = new Map<string, Chapter>();
+    for (const r of chapterRows) {
+      const id = str(r.chapter_id);
+      if (!id) continue;
+      chapMap.set(id, {
+        id,
+        chapter_number: num(r.order_index),
+        label_gh: str(r.title_gh),
+        label_fr: str(r.title_fr),
+        label_en: str(r.title_en),
+        description: str(r.description_en) || str(r.description_fr) || str(r.description_gh) || undefined,
+        lessons: [],
+      });
+    }
+
+    // ── Lessons ─────────────────────────────────────────────────
+    const lessonMap = new Map<string, LessonItem>();
+    const lessonOrder = new Map<string, number>();
+    let skippedLessons = 0;
+
+    for (const r of lessonRows) {
+      const id = str(r.lesson_id);
+      const chId = str(r.chapter_id);
+      if (!id) continue;
+      const chapter = chId ? chapMap.get(chId) : undefined;
+      if (!chapter) { skippedLessons++; continue; } // orphan lesson — no valid chapter_id
+
+      const lesson: LessonItem = {
+        id,
+        label_gh: str(r.title_gh),
+        label_fr: str(r.title_fr),
+        label_en: str(r.title_en),
+        parts: [],
+      };
+      chapter.lessons.push(lesson);
+      lessonMap.set(id, lesson);
+      lessonOrder.set(id, num(r.order_index) ?? 0);
+    }
+
+    // ── Contents → LessonParts ────────────────────────────────────
+    const partMap = new Map<string, LessonPart>();
+    const partOrder = new Map<string, number>();
+    let skippedContents = 0;
+
+    for (const r of contentRows) {
+      const id = str(r.content_id);
+      const lessonId = str(r.lesson_id);
+      if (!id) continue;
+      const lesson = lessonMap.get(lessonId);
+      if (!lesson) { skippedContents++; continue; }
+
+      const part: LessonPart = {
+        id,
+        content_gh: str(r.body_gh),
+        content_fr: str(r.body_fr),
+        content_en: str(r.body_en),
+      };
+      lesson.parts.push(part);
+      partMap.set(id, part);
+      partOrder.set(id, num(r.order_index) ?? 0);
+    }
+
+    // ── Questions → attach to Contents part, or create their own ──
+    let skippedQuestions = 0;
+    let qIndex = 0;
+
+    for (const r of questionRows) {
+      const lessonId  = str(r.lesson_id);
+      const contentId = str(r.content_id);
+      const exerciseId = str(r.exercise_id) || `q${++qIndex}`;
+
+      let part = contentId ? partMap.get(contentId) : undefined;
+
+      if (!part) {
+        const lesson = lessonMap.get(lessonId);
+        if (!lesson) { skippedQuestions++; continue; } // orphan question
+        part = { id: exerciseId, content_gh: '', content_fr: '', content_en: '' };
+        lesson.parts.push(part);
+        partOrder.set(exerciseId, partOrder.size + 1000); // after all real content
+      }
+
+      part.label_gh = part.label_gh || str(r.title_gh) || undefined;
+      part.label_fr = part.label_fr || str(r.title_fr) || undefined;
+      part.label_en = part.label_en || str(r.title_en) || undefined;
+      part.question_gh = str(r.question_gh) || undefined;
+      part.question_fr = str(r.question_fr) || undefined;
+      part.question_en = str(r.question_en) || undefined;
+
+      const optGh = splitOptions(r.options_gh);
+      const optFr = splitOptions(r.options_fr);
+      const optEn = splitOptions(r.options_en);
+      const correct = str(r.correct_answer);
+      const qType = str(r.question_type).toLowerCase();
+
+      const reorder = (opts: string[]): string[] => {
+        if (!opts.length) return correct ? [correct] : [];
+        if (qType === 'multiple_choice' && /^[A-Za-z]$/.test(correct)) {
+          const idx = correct.toUpperCase().charCodeAt(0) - 65;
+          if (idx >= 0 && idx < opts.length) {
+            const copy = [...opts];
+            const [chosen] = copy.splice(idx, 1);
+            return [chosen, ...copy];
+          }
+        }
+        // Short answer / literal match: move matching option to front, else prepend
+        const matchIdx = opts.findIndex(o => o === correct);
+        if (matchIdx > 0) {
+          const copy = [...opts];
+          const [chosen] = copy.splice(matchIdx, 1);
+          return [chosen, ...copy];
+        }
+        return opts;
+      };
+
+      part.answers_gh = reorder(optGh);
+      part.answers_fr = reorder(optFr);
+      part.answers_en = reorder(optEn);
+    }
+
+    // ── Sort lessons within each chapter, parts within each lesson ──
+    for (const chapter of chapMap.values()) {
+      chapter.lessons.sort((a, b) => (lessonOrder.get(a.id) ?? 0) - (lessonOrder.get(b.id) ?? 0));
+      for (const lesson of chapter.lessons) {
+        lesson.parts.sort((a, b) => (partOrder.get(a.id) ?? 0) - (partOrder.get(b.id) ?? 0));
+      }
+    }
+
+    const warnings: string[] = [];
+    if (skippedLessons) {
+      warnings.push(
+        `${skippedLessons} lesson(s) were skipped because their "chapter_id" column ` +
+        `is empty or doesn't match any row in the "Chapters" sheet. Fill in chapter_id ` +
+        `for those lessons and re-import to include them.`
+      );
+    }
+    if (skippedContents) {
+      warnings.push(`${skippedContents} content row(s) skipped — "lesson_id" is empty or unmatched.`);
+    }
+    if (skippedQuestions) {
+      warnings.push(`${skippedQuestions} question(s) skipped — both "lesson_id" and "content_id" are empty or unmatched.`);
+    }
+    for (const w of warnings) console.warn('[importChapters]', w);
+
+    if (!chapMap.size) throw new Error('No valid chapters found — check chapter_id column in "Chapters" sheet');
+    return { chapters: Array.from(chapMap.values()), warnings };
+  }
+
   async importChapters(file: File): Promise<Chapter[]> {
     const buffer = await file.arrayBuffer();
     const wb     = XLSX.read(buffer, { type: 'array' });
 
-    // Prefer "Lessons" sheet, fall back to first sheet
+    // Normalized 4-sheet workbook (Chapters + Lessons [+ Contents + Questions])
+    if (wb.SheetNames.includes('Chapters') && wb.SheetNames.includes('Lessons')) {
+      const { chapters, warnings } = this.importNormalizedChapters(wb);
+      // Attach warnings as a non-enumerable property so existing callers that
+      // just treat the result as Chapter[] keep working unchanged, while
+      // lesson-list.component can read (result as any).importWarnings.
+      Object.defineProperty(chapters, 'importWarnings', {
+        value: warnings, enumerable: false, writable: false,
+      });
+      return chapters;
+    }
+
+    // Legacy flat single-sheet format — prefer "Lessons" sheet, fall back to first sheet
     const sheetName = wb.SheetNames.includes('Lessons')
       ? 'Lessons'
       : wb.SheetNames[0];
