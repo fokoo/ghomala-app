@@ -78,3 +78,33 @@ export interface DashboardStats {
   totalUsers: number;
   recentWords: Word[];
 }
+
+// ── Literature ───────────────────────────────────────────────
+
+export type LiteratureBlockType = 'subtitle' | 'paragraph';
+
+export interface LiteratureBlock {
+  id: string;
+  type: LiteratureBlockType;
+  text_gh?: string;
+  text_fr?: string;
+  text_en?: string;
+}
+
+export interface Literature {
+  id: string;
+  type: string;             // category code, e.g. "proverbs", "folktale", "poetry"
+  topic_gh?: string;
+  topic_fr?: string;
+  topic_en?: string;
+  title_gh?: string;
+  title_fr?: string;
+  title_en?: string;
+  source_gh?: string;
+  source_fr?: string;
+  source_en?: string;
+  audio_url?: string;      // Cloudflare R2 — Ghomala' only
+  blocks: LiteratureBlock[];
+  created_at?: string;
+  updated_at?: string;
+}

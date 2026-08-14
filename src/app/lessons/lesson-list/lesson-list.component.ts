@@ -8,12 +8,17 @@ import { SheetsService } from '../../shared/services/sheets.service';
 import { AuthService } from '../../shared/services/auth.service';
 import { ToastService } from '../../shared/services/toast.service';
 import { ConfirmModalComponent } from '../../shared/components/confirm-modal.component';
-import { Chapter } from '../../shared/models';
+import { Chapter, LessonItem } from '../../shared/models';
+import {
+  LessonConflictModalComponent,
+  LessonConflict,
+  LessonConflictChoice,
+} from '../lesson-conflict-modal.component';
 
 @Component({
   selector: 'app-lesson-list',
   standalone: true,
-  imports: [CommonModule, FormsModule, RouterLink, ConfirmModalComponent],
+  imports: [CommonModule, FormsModule, RouterLink, ConfirmModalComponent, LessonConflictModalComponent],
   template: `
     <div class="page-header">
       <div>
@@ -208,6 +213,11 @@ import { Chapter } from '../../shared/models';
       [danger]="true"
       (confirmed)="executeDelete()"
       (cancelled)="showDeleteConfirm.set(false)" />
+
+    <app-lesson-conflict-modal
+      [visible]="showLessonConflict()"
+      [conflict]="currentLessonConflict()"
+      (resolved)="onLessonConflictResolved($event)" />
   `
 })
 export class LessonListComponent implements OnInit {
@@ -217,6 +227,12 @@ export class LessonListComponent implements OnInit {
   importing         = signal(false);
   showDeleteConfirm = signal(false);
   chapterToDelete   = signal<Chapter | null>(null);
+
+  // Lesson-title conflict resolution during chapter import
+  showLessonConflict    = signal(false);
+  currentLessonConflict = signal<LessonConflict | null>(null);
+  private lessonConflictResolve!: (c: LessonConflictChoice) => void;
+  private lessonGlobalChoice: LessonConflictChoice | null = null;
 
   // Sheets import
   showSheetsInput   = signal(false);
@@ -234,6 +250,113 @@ export class LessonListComponent implements OnInit {
     public  auth:       AuthService,
     private toast:      ToastService,
   ) {}
+
+  // ── Shared conflict-aware chapter save (used by JSON/Excel/Sheets import) ──
+
+  /**
+   * Saves a batch of incoming chapters, but first detects lesson-title
+   * collisions against ALL existing chapters (not just the ones being
+   * imported) and lets the user compare + decide per conflict:
+   *   Keep Existing → discard the incoming lesson
+   *   Replace       → remove the existing lesson (from wherever it lives),
+   *                   keep the incoming one
+   *   Keep Both     → leave everything as-is, both lessons remain
+   *   Stop          → abort the rest of the import immediately
+   */
+  private async saveChaptersWithLessonConflictCheck(
+    incomingChapters: Chapter[],
+  ): Promise<{ saved: number; replaced: number; keptBoth: number; keptExisting: number; stopped: boolean }> {
+    const normTitle = (l: LessonItem) =>
+      (l.label_gh || l.label_fr || l.label_en || '').trim().toLowerCase();
+    const chapterTitle = (ch: Chapter) => ch.label_fr || ch.label_gh || ch.label_en || ch.id;
+
+    const existingChapters = await this.chapterSvc.getChapters();
+
+    // Map: normalized lesson title → { chapter, lesson } (first occurrence wins)
+    const existingLessonIndex = new Map<string, { chapter: Chapter; lesson: LessonItem }>();
+    for (const ch of existingChapters) {
+      for (const lesson of ch.lessons ?? []) {
+        const key = normTitle(lesson);
+        if (key && !existingLessonIndex.has(key)) {
+          existingLessonIndex.set(key, { chapter: ch, lesson });
+        }
+      }
+    }
+
+    const modifiedExistingChapterIds = new Set<string>();
+    let replaced = 0, keptBoth = 0, keptExisting = 0;
+    this.lessonGlobalChoice = null;
+    let stopped = false;
+
+    outer:
+    for (const incomingChapter of incomingChapters) {
+      // Iterate a snapshot since we may splice incomingChapter.lessons
+      for (const lesson of [...(incomingChapter.lessons ?? [])]) {
+        const key = normTitle(lesson);
+        if (!key) continue;
+        const match = existingLessonIndex.get(key);
+        if (!match || match.lesson.id === lesson.id) continue; // no conflict, or same lesson re-imported
+
+        const choice = await this.promptLessonConflict({
+          incoming: lesson,
+          incomingChapterTitle: chapterTitle(incomingChapter),
+          existing: match.lesson,
+          existingChapterTitle: chapterTitle(match.chapter),
+        });
+
+        if (choice === 'stop') { stopped = true; break outer; }
+
+        if (choice === 'keep-existing') {
+          incomingChapter.lessons = incomingChapter.lessons.filter(l => l.id !== lesson.id);
+          keptExisting++;
+        } else if (choice === 'replace') {
+          match.chapter.lessons = match.chapter.lessons.filter(l => l.id !== match.lesson.id);
+          if (match.chapter.id !== incomingChapter.id) modifiedExistingChapterIds.add(match.chapter.id);
+          replaced++;
+        } else if (choice === 'keep-both') {
+          keptBoth++; // no changes — both remain
+        }
+      }
+    }
+
+    let saved = 0;
+    if (!stopped) {
+      for (const ch of incomingChapters) {
+        try { await this.chapterSvc.saveChapter(ch); saved++; }
+        catch (e: any) { this.toast.error(`Failed to save "${ch.id}": ${e.message}`); }
+      }
+    }
+
+    // Persist any existing chapters that had a lesson removed due to "Replace",
+    // unless that same chapter was already among the incoming ones just saved.
+    const incomingIds = new Set(incomingChapters.map(c => c.id));
+    for (const chId of modifiedExistingChapterIds) {
+      if (incomingIds.has(chId)) continue;
+      const ch = existingChapters.find(c => c.id === chId);
+      if (ch) {
+        try { await this.chapterSvc.saveChapter(ch); }
+        catch (e: any) { this.toast.error(`Failed to update "${ch.id}" after replace: ${e.message}`); }
+      }
+    }
+
+    this.lessonGlobalChoice = null;
+    return { saved, replaced, keptBoth, keptExisting, stopped };
+  }
+
+  private promptLessonConflict(conflict: LessonConflict): Promise<LessonConflictChoice> {
+    if (this.lessonGlobalChoice) return Promise.resolve(this.lessonGlobalChoice);
+    return new Promise(resolve => {
+      this.currentLessonConflict.set(conflict);
+      this.showLessonConflict.set(true);
+      this.lessonConflictResolve = resolve;
+    });
+  }
+
+  onLessonConflictResolved(e: { choice: LessonConflictChoice; applyToAll: boolean }) {
+    this.showLessonConflict.set(false);
+    if (e.applyToAll) this.lessonGlobalChoice = e.choice;
+    this.lessonConflictResolve?.(e.choice);
+  }
 
   async ngOnInit() {
     try {

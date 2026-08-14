@@ -100,6 +100,21 @@ import { ThemeService } from '../shared/services/theme.service';
           }
         </nav>
 
+        <nav class="nav-section">
+          <div class="nav-section-title">Literature</div>
+          <a routerLink="/literature" routerLinkActive="active"
+             [routerLinkActiveOptions]="{exact:true}" class="nav-item"
+             (click)="sidebarOpen.set(false)">
+            <span class="nav-icon">📖</span> Literature List
+          </a>
+          @if (auth.isEditor()) {
+            <a routerLink="/literature/new" routerLinkActive="active" class="nav-item"
+               (click)="sidebarOpen.set(false)">
+              <span class="nav-icon">＋</span> Add Entry
+            </a>
+          }
+        </nav>
+
         @if (auth.isAdmin()) {
           <nav class="nav-section">
             <div class="nav-section-title">Administration</div>

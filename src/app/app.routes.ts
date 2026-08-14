@@ -57,6 +57,16 @@ export const routes: Routes = [
         loadComponent: () => import('./lessons/lesson-form/lesson-form.component').then(m => m.LessonFormComponent),
         canActivate: [editorGuard] },
 
+      // Literature
+      { path: 'literature',
+        loadComponent: () => import('./literature/literature-list/literature-list.component').then(m => m.LiteratureListComponent) },
+      { path: 'literature/new',
+        loadComponent: () => import('./literature/literature-form/literature-form.component').then(m => m.LiteratureFormComponent),
+        canActivate: [editorGuard] },
+      { path: 'literature/:id/edit',
+        loadComponent: () => import('./literature/literature-form/literature-form.component').then(m => m.LiteratureFormComponent),
+        canActivate: [editorGuard] },
+
       // Profile
       { path: 'profile',
         loadComponent: () => import('./profile/profile.component').then(m => m.ProfileComponent) },

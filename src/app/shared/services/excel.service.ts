@@ -2,6 +2,30 @@ import { Injectable } from '@angular/core';
 import * as XLSX from 'xlsx';
 import { Chapter, LessonItem, LessonPart } from '../models';
 
+/**
+ * Natural/alphanumeric comparison — splits strings into numeric and
+ * non-numeric chunks so "L2" sorts before "L10" (unlike plain string
+ * comparison, which would put "L10" before "L2"). Used to order lessons
+ * by their lesson_id since the Lessons sheet no longer has a separate
+ * order_index column.
+ */
+function naturalCompare(a: string, b: string): number {
+  const chunk = (s: string) => s.match(/\d+|\D+/g) ?? [s];
+  const ac = chunk(a), bc = chunk(b);
+  const len = Math.max(ac.length, bc.length);
+  for (let i = 0; i < len; i++) {
+    const x = ac[i] ?? '', y = bc[i] ?? '';
+    const xNum = /^\d+$/.test(x), yNum = /^\d+$/.test(y);
+    if (xNum && yNum) {
+      const diff = Number(x) - Number(y);
+      if (diff !== 0) return diff;
+    } else if (x !== y) {
+      return x < y ? -1 : 1;
+    }
+  }
+  return 0;
+}
+
 @Injectable({ providedIn: 'root' })
 export class ExcelService {
 
@@ -97,8 +121,12 @@ export class ExcelService {
   /**
    * Import from the 4-sheet normalized workbook format:
    *   Chapters  → chapter_id, title_en/fr/gh, description_en/fr/gh, order_index
-   *   Lessons   → lesson_id, chapter_id, title_en/fr/gh, summary_en/fr/gh, order_index
-   *   Contents  → content_id, lesson_id, content_type, body_en/fr/gh, order_index
+   *   Lessons   → lesson_id, chapter_id, title_en/fr/gh
+   *              (no summary_*, no order_index — lessons are ordered by
+   *              natural sort of lesson_id, e.g. "L1" < "L2" < "L10")
+   *   Contents  → content_id, lesson_id, content_title_en/fr/gh, body_en/fr/gh
+   *              (no content_type, no order_index — parts are ordered by
+   *              natural sort of content_id, e.g. "CT001" < "CT002" < "CT010")
    *   Questions → exercise_id, lesson_id, content_id, question_type, correct_answer,
    *               title_en/fr/gh, question_en/fr/gh, options_en/fr/gh (# separated)
    *
@@ -147,8 +175,9 @@ export class ExcelService {
     }
 
     // ── Lessons ─────────────────────────────────────────────────
+    // NOTE: no summary_gh/fr/en, no order_index column — ordering is
+    // derived from lesson_id itself via natural sort (e.g. "L1" < "L2" < "L10").
     const lessonMap = new Map<string, LessonItem>();
-    const lessonOrder = new Map<string, number>();
     let skippedLessons = 0;
 
     for (const r of lessonRows) {
@@ -167,12 +196,12 @@ export class ExcelService {
       };
       chapter.lessons.push(lesson);
       lessonMap.set(id, lesson);
-      lessonOrder.set(id, num(r.order_index) ?? 0);
     }
 
     // ── Contents → LessonParts ────────────────────────────────────
+    // NOTE: no content_type, no order_index column — parts are ordered
+    // by natural sort of content_id (e.g. "CT001" < "CT002" < "CT010").
     const partMap = new Map<string, LessonPart>();
-    const partOrder = new Map<string, number>();
     let skippedContents = 0;
 
     for (const r of contentRows) {
@@ -184,13 +213,15 @@ export class ExcelService {
 
       const part: LessonPart = {
         id,
+        label_gh: str(r.content_title_gh) || undefined,
+        label_fr: str(r.content_title_fr) || undefined,
+        label_en: str(r.content_title_en) || undefined,
         content_gh: str(r.body_gh),
         content_fr: str(r.body_fr),
         content_en: str(r.body_en),
       };
       lesson.parts.push(part);
       partMap.set(id, part);
-      partOrder.set(id, num(r.order_index) ?? 0);
     }
 
     // ── Questions → attach to Contents part, or create their own ──
@@ -209,7 +240,6 @@ export class ExcelService {
         if (!lesson) { skippedQuestions++; continue; } // orphan question
         part = { id: exerciseId, content_gh: '', content_fr: '', content_en: '' };
         lesson.parts.push(part);
-        partOrder.set(exerciseId, partOrder.size + 1000); // after all real content
       }
 
       part.label_gh = part.label_gh || str(r.title_gh) || undefined;
@@ -252,9 +282,9 @@ export class ExcelService {
 
     // ── Sort lessons within each chapter, parts within each lesson ──
     for (const chapter of chapMap.values()) {
-      chapter.lessons.sort((a, b) => (lessonOrder.get(a.id) ?? 0) - (lessonOrder.get(b.id) ?? 0));
+      chapter.lessons.sort((a, b) => naturalCompare(a.id, b.id));
       for (const lesson of chapter.lessons) {
-        lesson.parts.sort((a, b) => (partOrder.get(a.id) ?? 0) - (partOrder.get(b.id) ?? 0));
+        lesson.parts.sort((a, b) => naturalCompare(a.id, b.id));
       }
     }
 
